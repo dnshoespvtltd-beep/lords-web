@@ -25,14 +25,14 @@ main{padding:18px max(16px,3vw) 60px;max-width:1320px;margin:auto;display:grid;g
 .total{font-size:44px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
 .pay{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pay .on,.seg .on{background:var(--main);color:#fff;border-color:var(--main)}
 .hit{display:flex;width:100%;justify-content:space-between;gap:8px;text-align:left;font-weight:500;margin-top:6px}
-.slip{background:#fff;color:#111;padding:16px;border-radius:4px;max-width:330px;width:100%;margin:auto;font-size:14px;border:1px solid #ccc}.slip td,.slip th{padding:4px 2px;border-color:#ccc;color:#111}.slip h3,.slip>p{text-align:center}
+.slip{background:#fff;color:#111;padding:16px;border-radius:4px;max-width:330px;width:100%;margin:auto;font-size:14px;border:1px solid #ccc}.slip td,.slip th{padding:4px 2px;border-color:#000;color:#111}.slip h3,.slip>p{text-align:center}
 .lab{background:#fff;color:#111;border:1px solid #bbb;border-radius:4px;padding:8px;width:210px;font-size:13px;line-height:1.3;display:grid;gap:2px}.lab b{font-size:17px}.lab svg{width:100%;height:46px}
 /* label: --u is one millimetre */
 .lb{--u:min(var(--c),calc((100vw - 84px)/var(--w)));background:#fff;color:#000;width:calc(var(--u)*var(--w));height:calc(var(--u)*var(--h));border:1px solid #999;border-radius:3px;padding:calc(var(--u)*.9) calc(var(--u)*2);display:flex;flex-direction:column;overflow:hidden;line-height:1.12;font-size:calc(var(--u)*2.4);font-weight:600}
 .lb>*{flex:none}.lb .c{text-align:center}.lb .bx{line-height:1.25;flex:1 1 0;min-height:calc(var(--u)*5);display:flex;flex-direction:column;text-align:center}.lb svg{flex:1 1 0;width:100%;min-height:0;margin-top:calc(var(--u)*.5)}.lb .e{display:flex;justify-content:space-between;align-items:baseline;gap:4px}.lb .mid{flex:1 1 0;display:flex;gap:calc(var(--u)*2)}.lb .sv{margin-left:auto;background:#000;color:#fff;border-radius:99px;padding:calc(var(--u)*.25) calc(var(--u)*1.2);line-height:1.3;-webkit-print-color-adjust:exact;print-color-adjust:exact}.lb .big{border:1.5px solid #000;display:grid;place-content:center;text-align:center;padding:0 calc(var(--u)*1.5)}
 .ck{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:16px;min-height:40px;cursor:pointer}.ck input{width:22px;min-height:22px;accent-color:var(--main)}
 textarea{font:inherit;color:inherit;width:100%;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:8px 12px}
-.slip .ln{border-top:1px dashed #777;margin:6px 0}
+.slip table{border-top:1.5px solid #000;margin-top:6px}.slip .ln+table{border-top:0;margin-top:0}.slip .ln{border-top:1.5px solid #000;margin:7px 0}
 .sz{display:inline-grid;min-width:42px;text-align:center;border:1px solid var(--line);border-radius:6px;padding:3px 5px;font-variant-numeric:tabular-nums}.sz small{color:var(--dim);font-size:13px}.sz.z{opacity:.45}.sz.m{border-color:var(--warn);color:var(--warn)}
 .bar{height:16px;background:var(--main);border-radius:3px;min-width:2px}.st{display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}.kp b{display:block;font-size:28px;line-height:1.15}
@@ -47,7 +47,7 @@ textarea{font:inherit;color:inherit;width:100%;border-radius:8px;border:1px soli
 .gate{min-height:100vh;display:grid;place-content:center;padding:20px;background:var(--main)}.gate form,.gate>div{background:var(--card);border-radius:14px;padding:24px;width:min(400px,calc(100vw - 32px));display:grid;gap:14px}
 header .hb{min-height:40px}
 #prn{position:absolute;left:-9999px;top:0;background:#fff;color:#000}#prn.p80{width:72mm}#prn.p58{width:48mm}
-#prn .slip{border:0;border-radius:0;padding:0;max-width:none!important;width:100%;margin:0;color:#000;font-weight:500}#prn .slip td,#prn .slip th{color:#000}
+#prn .slip{border:0;border-radius:0;padding:0;max-width:none!important;width:100%;margin:0;color:#000;font-weight:500}#prn .slip td,#prn .slip th{color:#000;border-bottom:1.5px solid #000}#prn .slip table tr:last-child td{border-bottom:0}#prn .slip th{font-weight:700}
 #prn .lrow{display:flex;overflow:hidden;break-after:page}#prn .lrow:last-child{break-after:auto}#prn .lb{--u:1mm!important;border:0;border-radius:0}
 @media print{html,body{background:#fff!important;margin:0;padding:0}body>*{display:none!important}body>#prn{display:block!important;position:static}#prn.pbill{padding:2mm 0 0;margin:0 auto}#prn *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style><style id="pgs"></style></head><body>
@@ -56,5 +56,5 @@ header .hb{min-height:40px}
 <div id="login" class="gate" hidden><form id="loginf"><h2>Lords Foot Wear billing</h2><label>Login ID<input id="li" required autocapitalize="none" autocomplete="username" placeholder="Manager ID, or owner's email"></label><label>Password<input id="lp" type="password" required autocomplete="current-password"></label><button class="go">Log in</button><p class="warn" role="alert"></p><button type="button" id="fpw">Owner forgot the password</button></form></div>
 <div id="main" hidden><header><h1>Lords Foot Wear Billing</h1><div class="row"><b id="net" class="off">No internet</b><span id="whoami"></span><button class="hb" data-a="out">Log out</button></div></header>
 <nav id="nav"></nav><main id="app"></main></div><div id="msg" role="status"></div><div id="prn"></div>
-<script src="config.js?v=1.4"></script><script src="cats.js?v=1.4"></script><script src="backend.js?v=1.4"></script><script src="app.js?v=1.4"></script>
+<script src="config.js?v=1.5"></script><script src="cats.js?v=1.5"></script><script src="backend.js?v=1.5"></script><script src="app.js?v=1.5"></script>
 </body></html>
