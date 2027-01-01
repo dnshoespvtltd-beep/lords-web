@@ -49,7 +49,16 @@ let GST = structuredClone(GST0);
 // "auto" is the footwear rule: 5% while the price without GST is up to 2,500, else 18%.
 const rate = k => { const r = GST[catOf(k.sub)[1]]?.r || '18'; return r == 'auto' ? (k.price <= 2625 ? 5 : 18) : +r; };
 const line = (k, q) => ({ b: k.id, p: k.pid, z: k.z, brand: k.brand || '', a: k.a, col: k.col, size: k.size, sub: k.sub, mrp: k.mrp, price: k.price, r: rate(k), h: GST[catOf(k.sub)[1]]?.h || '', q, back: 0 });
-const cartLines = () => S.cart.map(l => { const k = cur(l.id); return k && line(k, l.q); }).filter(Boolean);
+let MX = 5; // the highest bargain in %, set by the owner in settings/sale
+const low = p => Math.ceil(p * (100 - MX) / 100);
+// The manager can type a lower price for one pair. np = what is typed. lp = the label price, only on a bargained line.
+const cartLines = () => S.cart.map(l => {
+  const k = cur(l.id); if (!k) return; const t = (l.np || '').trim(), n = int(t);
+  if (!t || n == k.price) return line(k, l.q);
+  if (!(n >= low(k.price) && n < k.price)) return { ...line(k, l.q), no: n > k.price ? `Cannot be more than ${rs(k.price)}` : `Lowest allowed is ${rs(low(k.price))}` };
+  return { ...line({ ...k, price: n }, l.q), lp: k.price };
+}).filter(Boolean);
+const bargain = L => L.reduce((a, l) => a + (l.lp ? (l.lp - l.price) * l.q : 0), 0);
 const sum = L => { let t = 0, q = 0, g = {}; L.forEach(l => { const a = l.price * l.q; t += a; q += l.q; (g[l.r] ??= [0, 0]); g[l.r][0] += a * 100 / (100 + l.r); g[l.r][1] += a - a * 100 / (100 + l.r); }); return { t, q, g }; };
 const gstTxt = L => Object.entries(sum(L).g).map(([r, [b, g]]) => `GST ${r}%: value ${rs(b)}, CGST ${rs(g / 2)}, SGST ${rs(g / 2)}`).join('<br>');
 // What a set of lines adds to the day's totals. s = 1 to add, -1 to take away.
@@ -148,6 +157,7 @@ function subscribe() {
   stops.push(col('products').onSnapshot(s => { P = new Map(s.docs.map(d => [d.id, d.data()])); index(); ready.products = 1; refresh(); }, bad));
   stops.push(doc('settings/design').onSnapshot(s => { if (s.exists) { const x = s.data(); DS = { l: { ...DS.l, ...x.l }, b: { ...DS.b, ...x.b } }; } if (S.tab != 'des') refresh(); }, bad));
   stops.push(doc('settings/gst').onSnapshot(s => { GST = { ...structuredClone(GST0), ...(s.exists ? s.data().c : {}) }; refresh(); }, bad));
+  stops.push(doc('settings/sale').onSnapshot(s => { MX = s.exists ? +s.data().mx || 0 : 5; refresh(); }, bad));
   stops.push(doc('counters/main').onSnapshot(s => { CNT = s.exists ? s.data() : {}; if ($('nx')) $('nx').textContent = nextNo(); }, bad));
   if (role == 'owner') stops.push(col('staff').onSnapshot(s => { STAFF = s.docs.map(d => ({ id: d.id, ...d.data() })); refresh(); }, bad));
   subToday();
@@ -173,6 +183,7 @@ async function saveBill() {
   const L = cartLines(), T = sum(L), cid = S.cid ||= db().newId(), pay = S.pay, mob = S.mob.trim(), cn = S.cname.trim();
   if (!L.length) return;
   if (!['Cash', 'UPI', 'Card'].includes(pay)) { $('payb')?.scrollIntoView({ block: 'center' }); stop('First press Cash, UPI or Card.'); }
+  for (const l of L) if (l.no) stop(`${nm(l)}: ${l.no}.`);
   if (mob && !/^\d{10}$/.test(mob)) stop('The mobile number needs 10 digits.');
   keepCart();
   const done = BILLS.find(b => b.cid == cid); // the bill was saved, but the answer was lost
@@ -182,12 +193,13 @@ async function saveBill() {
     bill = await db().tx(async t => {
       const c = await t.get('counters/main') || {}, d = await t.get('days/' + day), pids = [...new Set(L.map(l => l.p))], G = {};
       for (const p of pids) G[p] = await t.get('products/' + p);
-      for (const l of L) { const p = G[l.p]; if (!p || p.nw || p.price != l.price || p.mrp != l.mrp) stop(`The price of ${nm(l)} was just changed. Check the bill and save again.`); }
-      const n = (c['b' + fk] || 0) + 1, I = db().inc, x = dayPart(L, 1);
+      for (const l of L) { const p = G[l.p]; if (!p || p.nw || p.price != (l.lp || l.price) || p.mrp != l.mrp) stop(`The price of ${nm(l)} was just changed. Check the bill and save again.`); }
+      for (const l of L) { const v = G[l.p].z?.[l.z], need = L.filter(y => y.p == l.p && y.z == l.z).reduce((a, y) => a + y.q, 0); if ((v?.q || 0) < need) stop(`${nm(l)} ${l.col}, size ${l.size}: ${noStock({ q: v?.q || 0 })}`); }
+      const n = (c['b' + fk] || 0) + 1, I = db().inc, x = dayPart(L, 1), ds = bargain(L);
       const b = { no: billNo(fk, n), n, fy: fk, day, m: Math.floor(day / 100), t: Date.now(), at: tick(), L, codes: [...new Set(L.map(l => l.b))], T: T.t, q: T.q, pay, mob, cn, cid, ...who() };
       t.update('counters/main', { ['b' + fk]: n, item: c.item || 10000 });
       t.set('bills/' + billId(fk, n), b);
-      t.update('days/' + day, { day, m: b.m, first: d?.first || b.no, last: b.no, n: I(1), [pay]: I(T.t), ...x });
+      t.update('days/' + day, { day, m: b.m, first: d?.first || b.no, last: b.no, n: I(1), [pay]: I(T.t), ...(ds ? { ds: I(ds) } : {}), ...x });
       const Z = {}; L.forEach(l => { (Z[l.p] ??= {})[l.z] = (Z[l.p][l.z] || 0) + l.q; });
       for (const p in Z) t.update('products/' + p, { z: Object.fromEntries(Object.entries(Z[p]).map(([z, q]) => [z, { q: I(-q) }])) });
       return { id: billId(fk, n), ...b };
@@ -205,7 +217,7 @@ async function cancelBill(b, text) {
     for (const l of x.L) { const k = cur(l.b); if (k) G[l.b] = k; }
     const I = db().inc;
     t.update('bills/' + b.id, { can: text, canAt: tick(), canBy: myName });
-    t.update('days/' + x.day, { day: x.day, n: I(-1), can: I(1), [x.pay]: I(-x.T), ...dayPart(x.L, -1) });
+    t.update('days/' + x.day, { day: x.day, n: I(-1), can: I(1), [x.pay]: I(-x.T), ...(bargain(x.L) ? { ds: I(-bargain(x.L)) } : {}), ...dayPart(x.L, -1) });
     backStock(t, x.L.map(l => [G[l.b], l.q]));
   });
 }
@@ -214,8 +226,9 @@ function backStock(t, list) { const Z = {}; list.forEach(([k, q]) => { if (k) (Z
 async function giveBack(l, bill, to) {
   const day = today(), fk = fyKey(), back = cur(l.b);
   return db().tx(async t => {
-    const x = bill && await t.get('bills/' + bill.id), c = await t.get('counters/main') || {}, I = db().inc;
+    const x = bill && await t.get('bills/' + bill.id), tp = to && await t.get('products/' + to.pid), c = await t.get('counters/main') || {}, I = db().inc;
     let up = null;
+    if (to && !(tp?.z?.[to.z]?.q > 0)) stop('That size is not in stock now.');
     if (x) {
       if (x.can) stop('This bill is cancelled.');
       const f = y => y.b == l.b && y.price == l.price && y.q > (y.back || 0), hit = x.L.find(f) || (x.X || []).find(f);
@@ -289,9 +302,9 @@ const edf = K => {
     : S.ed.k == 'c' ? `<b>Correct count: type the real pairs in the shop</b><div class="row">${K.map(x => `<label class="zb">${esc(x.size)}<input data-ec="${esc(x.z)}" inputmode="numeric" value="${x.q}"></label>`).join('')}</div><label>Reason<input id="e_w" placeholder="Typed wrong, damaged, missing"></label><p class="dim">The owner can see every correction.</p><div class="row"><button class="go" data-a="edc">Save the count</button><button data-a="edx">Close</button></div>`
       : `<div class="f"><label>New MRP<input id="e_m" inputmode="numeric" value="${k.mrp}"></label><label>New sales price<input id="e_p" inputmode="numeric" value="${k.price}"></label></div><p class="dim">New labels are made for all pairs in stock. If an old label is scanned later, the bill takes the new price.</p><div class="row"><button class="go" data-a="edp">Save and print new labels</button><button data-a="edx">Close</button></div>`}</div>`;
 };
-const billRow = b => `<div class="row sp"><span>${esc(b.no)}<br><span class="dim">${esc(b.at)}, ${esc(b.pay)}${b.byName ? ', ' + esc(b.byName) : ''}</span>${b.can ? `<br><span class="warn">Cancelled: ${esc(b.can)}</span>` : ''}</span><span class="row"><b>${b.can ? `<s>${rs(b.T)}</s>` : rs(b.T)}</b><button data-a="view" data-v="${b.id}">${S.vb == b.id ? 'Close' : 'Open'}</button></span></div>${S.vb == b.id ? slip(b, 1) + `<div class="row"><button data-a="rep">Print again</button>${role == 'owner' || b.can || b.day != today() ? '' : '<button data-a="cask">Cancel this bill</button>'}</div>${S.can == b.id ? `<div class="stack2"><label>Why is it cancelled?<input id="cw"></label><div class="row"><button class="go" data-a="cyes">Yes, cancel the bill</button><button data-a="cno">No, keep it</button></div></div>` : ''}` : ''}`;
+const billRow = b => `<div class="row sp"><span>${esc(b.no)}<br><span class="dim">${esc(b.at)}, ${esc(b.pay)}${b.byName ? ', ' + esc(b.byName) : ''}</span>${b.can ? `<br><span class="warn">Cancelled: ${esc(b.can)}</span>` : ''}${bargain(b.L) ? `<br><span class="dim">Bargain ${rs(bargain(b.L))}, before it ${rs(b.T + bargain(b.L))}</span>` : ''}</span><span class="row"><b>${b.can ? `<s>${rs(b.T)}</s>` : rs(b.T)}</b><button data-a="view" data-v="${b.id}">${S.vb == b.id ? 'Close' : 'Open'}</button></span></div>${S.vb == b.id ? slip(b, 1) + `<div class="row"><button data-a="rep">Print again</button>${role == 'owner' || b.can || b.day != today() ? '' : '<button data-a="cask">Cancel this bill</button>'}</div>${S.can == b.id ? `<div class="stack2"><label>Why is it cancelled?<input id="cw"></label><div class="row"><button class="go" data-a="cyes">Yes, cancel the bill</button><button data-a="cno">No, keep it</button></div></div>` : ''}` : ''}`;
 const retRow = c => `<p>${esc(c.text)}<br><span class="dim">${esc(c.no)}${c.bill ? ', bill ' + esc(c.bill) : ''}, ${esc(c.at)}${c.byName ? ', ' + esc(c.byName) : ''}</span>${c.nb ? '<br><span class="warn">Without bill</span>' : ''}</p>`;
-const kpis = d => `<section class="card kp"><div><span class="dim">Total sale</span><b>${rs(tot(d))}</b></div><div><span class="dim">Bills</span><b>${(d.n || 0).toLocaleString('en-IN')}</b></div><div><span class="dim">Cash</span><b>${rs(cash(d))}</b></div><div><span class="dim">UPI</span><b>${rs(d.UPI || 0)}</b></div><div><span class="dim">Card</span><b>${rs(d.Card || 0)}</b></div>${d.ret?.m ? `<div><span class="dim">Given back</span><b>${rs(d.ret.m)}</b></div>` : ''}</section>`;
+const kpis = d => `<section class="card kp"><div><span class="dim">Total sale</span><b>${rs(tot(d))}</b></div><div><span class="dim">Bills</span><b>${(d.n || 0).toLocaleString('en-IN')}</b></div><div><span class="dim">Cash</span><b>${rs(cash(d))}</b></div><div><span class="dim">UPI</span><b>${rs(d.UPI || 0)}</b></div><div><span class="dim">Card</span><b>${rs(d.Card || 0)}</b></div>${d.ret?.m ? `<div><span class="dim">Given back</span><b>${rs(d.ret.m)}</b></div>` : ''}${d.ds ? `<div><span class="dim">Bargain given</span><b>${rs(d.ds)}</b></div>` : ''}</section>`;
 const catBars = d => { const C = { ...d.cat }; for (const c in d.ret?.cat || {}) C[c] = (C[c] || 0) - d.ret.cat[c]; const R = Object.entries(C).filter(x => x[1]).sort((a, b) => b[1] - a[1]), M = Math.max(1, ...R.map(x => x[1])); return R.length ? `<section class="card"><h3>Which category sold</h3>${R.map(([c, v]) => `<div class="st"><span>${esc(c)}</span><div class="bar" style="width:${Math.max(0, v / M * 100)}%"></div><b class="n">${rs(v)}</b></div>`).join('')}</section>` : ''; };
 const addDays = L => { const o = structuredClone(D0), put = (a, b) => { for (const k in b) typeof b[k] == 'object' && b[k] ? put(a[k] ??= {}, b[k]) : typeof b[k] == 'number' ? a[k] = (a[k] || 0) + b[k] : 0; }; L.forEach(d => put(o, d)); return o; };
 const months = () => { const L = [], d = ist(); for (let i = 0; i < 24; i++) { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)), m = x.getUTCFullYear() * 100 + x.getUTCMonth() + 1; if (m < 202612) break; L.push(m); } return L; };
@@ -311,7 +324,7 @@ bill() {
   return `<div class="two"><section class="card stack2"><div class="row sp"><h2>New bill</h2><span class="dim">Next number <span id="nx">${nextNo()}</span></span></div>
  ${navigator.onLine ? '' : '<p class="warn">No internet. Billing is stopped until the internet comes back.</p>'}
  <div><label>Scan barcode, or type article number<input id="scan" autocomplete="off" value="${esc(S.q)}"></label><div id="hits"></div></div>
- ${L.length ? `<table><thead><tr><th>Item</th><th class="n hide">MRP</th><th class="n hide">Price</th><th class="n">Qty</th><th class="n">Amount</th><th></th></tr></thead><tbody>${L.map((l, i) => { const k = cur(l.b); return `<tr><td><b>${esc(nm(l))}</b> ${esc(l.col)}, size ${esc(l.size)}<br><span class="dim">${esc(l.sub)}</span>${l.q > k.q ? `<br><span class="warn">Stock shows ${k.q}. Check the size.</span>` : ''}</td><td class="n hide"><s>${rs(l.mrp)}</s></td><td class="n hide">${rs(l.price)}</td><td class="n"><button data-a="q" data-i="${i}" data-n="1" aria-label="Add one more">${l.q} +</button></td><td class="n">${rs(l.price * l.q)}</td><td class="n"><button data-a="q" data-i="${i}" data-n="-1" aria-label="Remove one">−</button></td></tr>`; }).join('')}</tbody></table>` : `<p class="dim">${SKU.length ? 'Scan the first item to start.' : 'No product is saved yet. Add products first, on the Products page.'}</p>`}</section>
+ ${L.length ? `<table><thead><tr><th>Item</th><th class="n hide">MRP</th><th class="n hide">Price</th><th class="n">Qty</th><th></th><th class="n">Amount</th><th></th></tr></thead><tbody>${L.map((l, i) => { const k = cur(l.b); return `<tr><td><b>${esc(nm(l))}</b> ${esc(l.col)}, size ${esc(l.size)}<br><span class="dim">${esc(l.sub)}</span>${l.q > k.q ? `<br><span class="warn">${noStock(k)}</span>` : ''}${l.no ? `<br><span class="warn">${l.no}</span>` : ''}</td><td class="n hide"><s>${rs(l.mrp)}</s></td><td class="n hide">${l.lp ? `<s>${rs(l.lp)}</s>` : rs(l.price)}</td><td class="n"><button data-a="q" data-i="${i}" data-n="1" aria-label="Add one more">${l.q} +</button></td><td class="n" style="width:1%"><input class="np" id="np${i}" data-np="${l.b}" inputmode="numeric" autocomplete="off" aria-label="Bargain price for one pair" value="${esc(S.cart.find(x => cur(x.id)?.id == l.b)?.np || '')}"></td><td class="n">${rs(l.price * l.q)}</td><td class="n"><button data-a="q" data-i="${i}" data-n="-1" aria-label="Remove one">−</button></td></tr>`; }).join('')}</tbody></table>` : `<p class="dim">${SKU.length ? 'Scan the first item to start.' : 'No product is saved yet. Add products first, on the Products page.'}</p>`}</section>
  <aside class="card stack2"><div><span class="dim">To pay, ${T.q} item${T.q == 1 ? '' : 's'}</span><div class="total">${rs(T.t)}</div></div><p class="dim">${gstTxt(L)}</p>
  <div class="f"><label>Customer mobile (optional)<input id="c_mob" inputmode="tel" maxlength="10" value="${esc(S.mob)}"></label><label>Customer name (optional)<input id="c_name" maxlength="40" value="${esc(S.cname)}"></label></div>
  <b id="payb">How is the customer paying?</b><div class="pay">${['Cash', 'UPI', 'Card'].map(p => `<button data-a="pay" data-v="${p}" class="${S.pay == p ? 'on' : ''}" aria-pressed="${S.pay == p}">${p == 'UPI' ? 'UPI (QR)' : p}</button>`).join('')}</div>
@@ -355,7 +368,7 @@ sales() {
 month() {
   const m = S.mo || months()[0], { wait: w, L } = monthDays(m), t = addDays(L), M = Math.max(1, ...L.map(tot));
   return `<div class="row sp"><h2>Monthly sales</h2>${monthPick(m)}</div>${w ? wait : ''}${kpis(t).replace('</section>', `<div><span class="dim">Average for a day</span><b>${rs(Math.round(tot(t) / Math.max(1, L.length)))}</b></div></section>`)}${catBars(t)}
- <section class="card"><h3>Day by day</h3><p class="dim">Tap a day to see its details and bills.</p>${L.map(d => `<button data-a="day" data-v="${d.day}" aria-expanded="${S.dy == d.day}" class="st day"><span>${d.day == today() ? '<b>Today</b>' : dName(d.day)}<br><span class="dim">${d.n || 0} bills${d.can ? ', ' + d.can + ' cancelled' : ''}</span></span><span class="bar" style="width:${Math.max(0, tot(d) / M * 100)}%"></span><b class="n">${rs(tot(d))}</b></button>${S.dy == d.day ? `<div class="stack2" style="padding:12px 0 18px"><p>Cash ${rs(cash(d))}, UPI ${rs(d.UPI || 0)}, Card ${rs(d.Card || 0)}${d.ret?.n ? `. Returns: ${d.ret.n}, given back ${rs(d.ret.m)}` : ''}${d.ret?.ex ? `. Exchanges: ${d.ret.ex}` : ''}</p>${S.dyb ? (S.dyb.b.map(billRow).join('') + (S.dyb.r.length ? '<h3>Returns and exchanges</h3>' + S.dyb.r.map(retRow).join('') : '')) : wait}</div>` : ''}`).join('') || '<p class="dim">No sale in this month.</p>'}</section>`;
+ <section class="card"><h3>Day by day</h3><p class="dim">Tap a day to see its details and bills.</p>${L.map(d => `<button data-a="day" data-v="${d.day}" aria-expanded="${S.dy == d.day}" class="st day"><span>${d.day == today() ? '<b>Today</b>' : dName(d.day)}<br><span class="dim">${d.n || 0} bills${d.can ? ', ' + d.can + ' cancelled' : ''}</span></span><span class="bar" style="width:${Math.max(0, tot(d) / M * 100)}%"></span><b class="n">${rs(tot(d))}</b></button>${S.dy == d.day ? `<div class="stack2" style="padding:12px 0 18px"><p>Cash ${rs(cash(d))}, UPI ${rs(d.UPI || 0)}, Card ${rs(d.Card || 0)}${d.ret?.n ? `. Returns: ${d.ret.n}, given back ${rs(d.ret.m)}` : ''}${d.ret?.ex ? `. Exchanges: ${d.ret.ex}` : ''}${d.ds ? `. Bargain given: ${rs(d.ds)}` : ''}</p>${S.dyb ? (S.dyb.b.map(billRow).join('') + (S.dyb.r.length ? '<h3>Returns and exchanges</h3>' + S.dyb.r.map(retRow).join('') : '')) : wait}</div>` : ''}`).join('') || '<p class="dim">No sale in this month.</p>'}</section>`;
 },
 gstr() {
   const m = S.mo || months()[0], { wait: w, L } = monthDays(m), t = addDays(L), R = gstRows(t), f = n => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), X = [...L].reverse().filter(d => d.first);
@@ -375,6 +388,7 @@ des(){const l=DS.l,b=DS.b,ck=(g,k,t)=>`<label class="ck"><input type="checkbox" 
 team() {
   return `<h2>Settings</h2><section class="card stack2"><h3>Manager logins</h3>${STAFF.map(s => `<div class="row sp"><span><b>${esc(s.name)}</b><br><span class="dim">Login ID: ${esc(s.login)}${s.off ? ', stopped' : ''}</span></span><button data-a="soff" data-v="${s.id}">${s.off ? 'Allow again' : 'Stop login'}</button></div>`).join('') || '<p class="dim">No manager login yet. Make one below.</p>'}
  <div class="f"><label>Manager's name<input id="t_n" maxlength="30"></label><label>Login ID<input id="t_i" autocapitalize="none" autocomplete="off" placeholder="like lords"></label><label>Password, 6 or more<input id="t_p" autocomplete="off"></label></div><div><button class="go" data-a="tadd">Make manager login</button></div></section>
+ <section class="card stack2"><h3>Bargain</h3><p class="dim">The manager can lower the price of a pair in New bill, up to this limit. 0 means no bargain.</p><div class="row"><label style="width:150px">Highest bargain, %<input id="mx" inputmode="numeric" value="${MX}"></label><button class="go" data-a="mxs">Save the limit</button></div></section>
  <section class="card stack2"><h3>GST rate and HSN code</h3><p class="dim">Ask your accountant and correct these. A change works for new bills only. "Footwear rule" is 5% while the price without GST is up to ₹2,500, and 18% above that.</p>${Object.keys(CATS).map(d => `<div><b>${esc(d)}</b>${Object.keys(CATS[d]).map(c => `<div class="row" style="padding:6px 0"><span style="flex:1 1 170px">${esc(c)}</span><select data-gc="${esc(c)}" aria-label="GST rate" style="width:150px">${[['auto', 'Footwear rule'], ['0', '0%'], ['5', '5%'], ['12', '12%'], ['18', '18%'], ['28', '28%'], ['40', '40%']].map(([v, t]) => `<option value="${v}" ${GST[c].r == v ? 'selected' : ''}>${t}</option>`).join('')}</select><input data-gh="${esc(c)}" aria-label="HSN code" inputmode="numeric" placeholder="HSN" style="width:100px" value="${esc(GST[c].h)}"></div>`).join('')}</div>`).join('')}<div><button class="go" data-a="gsave">Save GST rates</button></div></section>
  <section class="card stack2"><h3>Change my password</h3><div class="f"><label>Present password<input id="pw0" type="password" autocomplete="current-password"></label><label>New password<input id="pw1" type="password" autocomplete="new-password"></label></div><div><button data-a="pwc">Change password</button></div></section>`;
 }
@@ -391,11 +405,13 @@ function draw() {
 const hitRow = (a, k, t) => `<button class="hit" data-a="${a}" data-v="${k.id}"><span>${esc(nm(k))} ${esc(k.col)}, size ${esc(k.size)}</span><span>${rs(k.price)}${t}</span></button>`;
 function hits() { const h = $('hits'); if (!h) return; const L = found(S.q); h.innerHTML = S.q.trim().length < 2 ? '' : L.slice(0, 12).map(k => hitRow('add', k, `, stock ${k.q}`)).join('') || '<p class="warn">Not found. Check the label.</p>'; }
 function rhits() { const h = $('rhits'); if (!h) return; const L = found(S.rq); h.innerHTML = S.rq.trim().length < 2 ? '' : L.slice(0, 12).map(k => hitRow('rpick', k, '')).join('') || '<p class="warn">Not found. Check the label.</p>'; }
+const noStock = k => k.q > 0 ? `Only ${k.q} in stock.` : `No stock (${k.q}). First add the pair in Products, Add stock.`;
 function add(id0) {
   const k = cur(id0); if (!k) return say('This barcode is not saved.');
   if (k.id != id0) say('Old price label. The price now is ' + rs(k.price) + '.');
-  if (S.show) S.show = null; if (!S.cart.length) S.cid = db().newId();
-  const l = S.cart.find(x => cur(x.id)?.id == k.id); l ? l.q++ : S.cart.push({ id: k.id, q: 1 }); S.q = ''; keepCart(); draw(); $('scan')?.focus({ preventScroll: true });
+  if (S.show) { S.show = null; draw(); } if (!S.cart.length) S.cid = db().newId();
+  const l = S.cart.find(x => cur(x.id)?.id == k.id); if ((l?.q || 0) + 1 > k.q) { S.q = ''; if ($('scan')) { $('scan').value = ''; hits(); $('scan').focus({ preventScroll: true }); } return say(`${nm(k)} ${k.col}, size ${k.size}: ${noStock(k)}`, 8000); }
+  l ? l.q++ : S.cart.push({ id: k.id, q: 1 }); S.q = ''; keepCart(); draw(); $('scan')?.focus({ preventScroll: true });
 }
 async function pick(id) { S.ri = id; S.rb = null; S.rq = ''; S.found = null; draw(); try { const L = await col('bills').where('codes', 'array-contains', id).limit(10).get(); if (S.ri != id) return; S.found = L.filter(b => !b.can && [...b.L, ...(b.X || [])].some(l => l.b == id && l.q > (l.back || 0))); draw(); } catch (e) { S.found = []; draw(); bad(e); } }
 function redraw() { const e = document.activeElement, i = e?.id, a = e?.selectionStart; draw(); const n = i && $(i); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(a, a); } catch { } } }
@@ -406,7 +422,7 @@ const reset = () => { S.show = S.ed = S.vb = S.can = S.med = S.rb = S.ri = S.dyb
 const A = {
   tab(d) { reset(); S.tab = d.v; draw(); scrollTo(0, 0); if (d.v == 'bill') $('scan')?.focus({ preventScroll: true }); },
   add(d) { add(d.v); }, pay(d) { S.pay = d.v; draw(); }, new() { S.show = null; draw(); $('scan')?.focus(); }, reshow() { printBill(S.show, 1); },
-  q(d) { const L = cartLines(), c = S.cart.find(x => cur(x.id)?.id == L[d.i].b); c.q += +d.n; S.cart = S.cart.filter(l => l.q > 0); keepCart(); draw(); },
+  q(d) { const L = cartLines(), c = S.cart.find(x => cur(x.id)?.id == L[d.i].b), k = cur(c.id); if (d.n > 0 && c.q + 1 > k.q) return say(noStock(k)); c.q += +d.n; S.cart = S.cart.filter(l => l.q > 0); keepCart(); draw(); },
   save() { run(async () => { try { await saveBill(); } catch (e) { if (!e.own) await new Promise(r => setTimeout(r, 1500)); const b = BILLS.find(b => b.cid && b.cid == S.cid); if (!b) throw e; await saveBill(); } }, 'Saving the bill…'); },
   view(d) { S.vb = S.vb == d.v ? null : d.v; S.can = null; draw(); }, rep() { printBill(bills().find(b => b.id == S.vb), 1); },
   cask() { S.can = S.vb; draw(); $('cw').focus(); }, cno() { S.can = null; draw(); },
@@ -430,12 +446,13 @@ const A = {
   day(d) { const x = +d.v; S.vb = null; if (S.dy == x) { S.dy = 0; return draw(); } S.dy = x; S.dyb = null; draw(); Promise.all(['bills', 'returns'].map(c => col(c).where('day', '==', x).get())).then(([b, r]) => { if (S.dy != x) return; S.dyb = { b: b.sort((p, q) => q.n - p.n), r: r.sort((p, q) => q.t - p.t) }; draw(); }).catch(bad); },
   mvr() { MOVES = null; draw(); },
   gx() { const m = S.mo || months()[0], { L } = monthDays(m), t = addDays(L), R = gstRows(t), X = [...L].reverse(); save(`Lords GST ${m}.csv`, csv([[DS.b.name, DS.b.gst, mName(m)], [], ['GST and HSN wise, after returns'], ['GST %', 'HSN', 'Pieces', 'Taxable value', 'CGST', 'SGST', 'Total'], ...R.map(x => [x.r, x.h, x.q, x.v, r2(x.t / 2), r2(x.t / 2), r2(x.v + x.t)]), [], ['Day by day'], ['Date', 'First bill', 'Last bill', 'Bills', 'Cancelled', 'Cash', 'UPI', 'Card', 'Returns', 'Given back', 'Net sale'], ...X.map(d => [String(d.day).replace(/(....)(..)(..)/, '$3/$2/$1'), d.first, d.last, d.n || 0, d.can || 0, d.Cash || 0, d.UPI || 0, d.Card || 0, d.ret?.n || 0, d.ret?.m || 0, tot(d)])])); },
-  bx() { const m = S.mo || months()[0]; run(async () => { const B = (await col('bills').where('m', '==', m).get()).sort((a, b) => a.n - b.n), R = (await col('returns').where('m', '==', m).get()).sort((a, b) => a.t - b.t), row = (no, at, by, st, c, l) => { const a = l.price * l.q, v = r2(a * 100 / (100 + l.r)); return [no, at, by, st, c.cn || '', c.mob || '', l.b, l.brand, l.a, l.col, l.size, l.sub, l.h, l.q, l.mrp, l.price, a, l.r, v, r2(a - v)]; }; save(`Lords bills ${m}.csv`, csv([['Bill no', 'Date', 'Paid by', 'Status', 'Customer', 'Mobile', 'Barcode', 'Brand', 'Article', 'Colour', 'Size', 'Sub-category', 'HSN', 'Qty', 'MRP', 'Rate', 'Amount', 'GST %', 'Taxable value', 'GST'], ...B.flatMap(b => b.L.map(l => row(b.no, b.at, b.pay, b.can ? 'Cancelled: ' + b.can : 'Sale', b, l))), ...R.map(r => row(r.no, r.at, r.k == 'ret' ? 'Cash' : '', (r.k == 'ret' ? 'Return' : r.text) + (r.nb ? ', without bill' : ', bill ' + r.bill), {}, r.one))])); say(B.length + ' bills are in the file.'); }, 'Making the file…'); },
+  bx() { const m = S.mo || months()[0]; run(async () => { const B = (await col('bills').where('m', '==', m).get()).sort((a, b) => a.n - b.n), R = (await col('returns').where('m', '==', m).get()).sort((a, b) => a.t - b.t), row = (no, at, by, st, c, l) => { const a = l.price * l.q, v = r2(a * 100 / (100 + l.r)); return [no, at, by, st, c.cn || '', c.mob || '', l.b, l.brand, l.a, l.col, l.size, l.sub, l.h, l.q, l.mrp, l.price, a, l.r, v, r2(a - v), l.lp || l.price]; }; save(`Lords bills ${m}.csv`, csv([['Bill no', 'Date', 'Paid by', 'Status', 'Customer', 'Mobile', 'Barcode', 'Brand', 'Article', 'Colour', 'Size', 'Sub-category', 'HSN', 'Qty', 'MRP', 'Rate', 'Amount', 'GST %', 'Taxable value', 'GST', 'Price before bargain'], ...B.flatMap(b => b.L.map(l => row(b.no, b.at, b.pay, b.can ? 'Cancelled: ' + b.can : 'Sale', b, l))), ...R.map(r => row(r.no, r.at, r.k == 'ret' ? 'Cash' : '', (r.k == 'ret' ? 'Return' : r.text) + (r.nb ? ', without bill' : ', bill ' + r.bill), {}, r.one))])); say(B.length + ' bills are in the file.'); }, 'Making the file…'); },
   sx() { save(`Lords stock ${today()}.csv`, csv([['Barcode', 'Brand', 'Article', 'Colour', 'Size', 'Category', 'Sub-category', 'MRP', 'Sales price', 'Stock'], ...SKU.filter(k => !k.nw).map(k => [k.id, k.brand, k.a, k.col, k.size, catOf(k.sub)[1], k.sub, k.mrp, k.price, k.q])])); },
   dsz(d) { [DS.l.w, DS.l.h] = d.v.split('x').map(Number); draw(); }, dsave() { if (DS.b.upi.trim() && !upiOk(DS.b.upi)) return say('The UPI ID is not correct. It looks like name@bank.'); run(async () => { await doc('settings/design').set(DS); say('Designs saved.'); }, 'Saving…'); },
   dtest() { print(`<div class="lrow" style="height:${DS.l.h}mm;gap:${DS.l.gap}mm">${label(demoItem()).repeat(DS.l.n == '2' ? 2 : 1)}</div>`, DS.l.n == '2' ? DS.l.w * 2 + +DS.l.gap : DS.l.w, DS.l.h, 'plab'); }, dtestb() { printBill(demoBill()); },
   tadd() { const n = $('t_n').value.trim(), i = $('t_i').value.trim().toLowerCase(), p = $('t_p').value; if (!n) return say('Type the manager\'s name.'); if (!/^[a-z0-9._-]{3,20}$/.test(i)) return say('Login ID: 3 to 20 small letters or numbers, without space.'); if (p.length < 6) return say('The password needs at least 6 letters or numbers.'); run(async () => { const uid = await DB.addLogin(i, p); await doc('staff/' + uid).set({ name: n, login: i, role: 'manager', off: false }); document.activeElement?.blur(); draw(); say('Login made. ID: ' + i); }, 'Making the login…'); },
   soff(d) { const s = STAFF.find(x => x.id == d.v); run(async () => { await doc('staff/' + s.id).update({ off: !s.off }); say(s.off ? 'Login allowed again.' : 'Login stopped.'); }); },
+  mxs() { const n = int($('mx').value); if (!(n >= 0 && n <= 50)) return say('Type a number from 0 to 50.'); run(async () => { await doc('settings/sale').set({ mx: n }); say(`Saved. The manager can give up to ${n}%.`); }, 'Saving…'); },
   gsave() { const c = {}; document.querySelectorAll('[data-gc]').forEach(e => c[e.dataset.gc] = { r: e.value, h: '' }); let ok = true; document.querySelectorAll('[data-gh]').forEach(e => { const v = e.value.trim(); if (v && !/^\d{2,8}$/.test(v)) ok = false; c[e.dataset.gh].h = v; }); if (!ok) return say('An HSN code has only numbers, 2 to 8 digits.'); run(async () => { await doc('settings/gst').set({ c }); say('GST rates saved. They work from the next bill.'); }, 'Saving…'); },
   pwc() { const a = $('pw0').value, b = $('pw1').value; if (b.length < 6) return say('The new password needs at least 6 letters or numbers.'); run(async () => { await DB.changePassword(a, b); $('pw0').value = $('pw1').value = ''; say('Password changed.'); }); },
   out() { DB.logout(); }
@@ -455,6 +472,11 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target, i = t.id; if (t.dataset.g) return setd(t);
+  if (t.dataset.np) {
+    const m = t.value.match(/(\d{13})$/), c = S.cart.find(x => cur(x.id)?.id == t.dataset.np); if (!c) return;
+    if (m && BY.has(m[1])) { c.np = t.value.slice(0, -13); draw(); return add(m[1]); } // the scanner was used while the cursor was in the price box
+    c.np = t.value.replace(/\D/g, ''); return redraw();
+  }
   const re = () => { const p = t.selectionStart; draw(); const n = $(i); n.focus(); n.setSelectionRange(p, p); };
   if (t.dataset.ln) S.labs[t.dataset.ln][1] = int(t.value) || 0;
   else if (i == 'scan') { S.q = t.value; const v = t.value.trim(); BY.has(v) ? add(v) : hits(); } else if (i == 'rs') { S.rq = t.value; const v = t.value.trim(); BY.has(v) ? pick(v) : rhits(); }
@@ -464,6 +486,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('keydown', e => {
   const i = e.target.id; if (e.key != 'Enter') return;
+  if (e.target.dataset.np) return $('scan').focus();
   if (i == 'scan') { const L = found(S.q); if (L.length == 1) add(L[0].id); } else if (i == 'rs') { const L = found(S.rq); if (L.length == 1) pick(L[0].id); } else if (i == 'rno') A.rfind();
 });
 addEventListener('online', refresh); addEventListener('offline', () => { say('No internet. Billing is stopped.', 8000); draw(); });
