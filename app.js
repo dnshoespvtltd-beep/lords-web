@@ -49,16 +49,14 @@ let GST = structuredClone(GST0);
 // "auto" is the footwear rule: 5% while the price without GST is up to 2,500, else 18%.
 const rate = k => { const r = GST[catOf(k.sub)[1]]?.r || '18'; return r == 'auto' ? (k.price <= 2625 ? 5 : 18) : +r; };
 const line = (k, q) => ({ b: k.id, p: k.pid, z: k.z, brand: k.brand || '', a: k.a, col: k.col, size: k.size, sub: k.sub, mrp: k.mrp, price: k.price, r: rate(k), h: GST[catOf(k.sub)[1]]?.h || '', q, back: 0 });
-let MX = 5; // the highest bargain in %, set by the owner in settings/sale
-const low = p => Math.ceil(p * (100 - MX) / 100);
-// The manager can type a lower price for one pair. np = what is typed. lp = the label price, only on a bargained line.
+// The manager can type any price for one pair, but not above MRP: selling above MRP is against the law. np = what is typed. lp = the label price, only on a bargained line.
 const cartLines = () => S.cart.map(l => {
   const k = cur(l.id); if (!k) return; const t = (l.np || '').trim(), n = int(t);
   if (!t || n == k.price) return line(k, l.q);
-  if (!(n >= low(k.price) && n < k.price)) return { ...line(k, l.q), no: n > k.price ? `Cannot be more than ${rs(k.price)}` : `Lowest allowed is ${rs(low(k.price))}` };
+  if (!(n > 0 && n <= k.mrp)) return { ...line(k, l.q), no: n > k.mrp ? `Cannot be more than MRP ${rs(k.mrp)}` : 'Type a price, or leave the box empty' };
   return { ...line({ ...k, price: n }, l.q), lp: k.price };
 }).filter(Boolean);
-const bargain = L => L.reduce((a, l) => a + (l.lp ? (l.lp - l.price) * l.q : 0), 0);
+const bargain = L => L.reduce((a, l) => a + (l.lp ? Math.max(0, l.lp - l.price) * l.q : 0), 0);
 const sum = L => { let t = 0, q = 0, g = {}; L.forEach(l => { const a = l.price * l.q; t += a; q += l.q; (g[l.r] ??= [0, 0]); g[l.r][0] += a * 100 / (100 + l.r); g[l.r][1] += a - a * 100 / (100 + l.r); }); return { t, q, g }; };
 const gstTxt = L => Object.entries(sum(L).g).map(([r, [b, g]]) => `GST ${r}%: value ${rs(b)}, CGST ${rs(g / 2)}, SGST ${rs(g / 2)}`).join('<br>');
 // What a set of lines adds to the day's totals. s = 1 to add, -1 to take away.
@@ -157,7 +155,6 @@ function subscribe() {
   stops.push(col('products').onSnapshot(s => { P = new Map(s.docs.map(d => [d.id, d.data()])); index(); ready.products = 1; refresh(); }, bad));
   stops.push(doc('settings/design').onSnapshot(s => { if (s.exists) { const x = s.data(); DS = { l: { ...DS.l, ...x.l }, b: { ...DS.b, ...x.b } }; } if (S.tab != 'des') refresh(); }, bad));
   stops.push(doc('settings/gst').onSnapshot(s => { GST = { ...structuredClone(GST0), ...(s.exists ? s.data().c : {}) }; refresh(); }, bad));
-  stops.push(doc('settings/sale').onSnapshot(s => { MX = s.exists ? +s.data().mx || 0 : 5; refresh(); }, bad));
   stops.push(doc('counters/main').onSnapshot(s => { CNT = s.exists ? s.data() : {}; if ($('nx')) $('nx').textContent = nextNo(); }, bad));
   if (role == 'owner') stops.push(col('staff').onSnapshot(s => { STAFF = s.docs.map(d => ({ id: d.id, ...d.data() })); refresh(); }, bad));
   subToday();
@@ -388,7 +385,6 @@ des(){const l=DS.l,b=DS.b,ck=(g,k,t)=>`<label class="ck"><input type="checkbox" 
 team() {
   return `<h2>Settings</h2><section class="card stack2"><h3>Manager logins</h3>${STAFF.map(s => `<div class="row sp"><span><b>${esc(s.name)}</b><br><span class="dim">Login ID: ${esc(s.login)}${s.off ? ', stopped' : ''}</span></span><button data-a="soff" data-v="${s.id}">${s.off ? 'Allow again' : 'Stop login'}</button></div>`).join('') || '<p class="dim">No manager login yet. Make one below.</p>'}
  <div class="f"><label>Manager's name<input id="t_n" maxlength="30"></label><label>Login ID<input id="t_i" autocapitalize="none" autocomplete="off" placeholder="like lords"></label><label>Password, 6 or more<input id="t_p" autocomplete="off"></label></div><div><button class="go" data-a="tadd">Make manager login</button></div></section>
- <section class="card stack2"><h3>Bargain</h3><p class="dim">The manager can lower the price of a pair in New bill, up to this limit. 0 means no bargain.</p><div class="row"><label style="width:150px">Highest bargain, %<input id="mx" inputmode="numeric" value="${MX}"></label><button class="go" data-a="mxs">Save the limit</button></div></section>
  <section class="card stack2"><h3>GST rate and HSN code</h3><p class="dim">Ask your accountant and correct these. A change works for new bills only. "Footwear rule" is 5% while the price without GST is up to ₹2,500, and 18% above that.</p>${Object.keys(CATS).map(d => `<div><b>${esc(d)}</b>${Object.keys(CATS[d]).map(c => `<div class="row" style="padding:6px 0"><span style="flex:1 1 170px">${esc(c)}</span><select data-gc="${esc(c)}" aria-label="GST rate" style="width:150px">${[['auto', 'Footwear rule'], ['0', '0%'], ['5', '5%'], ['12', '12%'], ['18', '18%'], ['28', '28%'], ['40', '40%']].map(([v, t]) => `<option value="${v}" ${GST[c].r == v ? 'selected' : ''}>${t}</option>`).join('')}</select><input data-gh="${esc(c)}" aria-label="HSN code" inputmode="numeric" placeholder="HSN" style="width:100px" value="${esc(GST[c].h)}"></div>`).join('')}</div>`).join('')}<div><button class="go" data-a="gsave">Save GST rates</button></div></section>
  <section class="card stack2"><h3>Change my password</h3><div class="f"><label>Present password<input id="pw0" type="password" autocomplete="current-password"></label><label>New password<input id="pw1" type="password" autocomplete="new-password"></label></div><div><button data-a="pwc">Change password</button></div></section>`;
 }
@@ -452,7 +448,6 @@ const A = {
   dtest() { print(`<div class="lrow" style="height:${DS.l.h}mm;gap:${DS.l.gap}mm">${label(demoItem()).repeat(DS.l.n == '2' ? 2 : 1)}</div>`, DS.l.n == '2' ? DS.l.w * 2 + +DS.l.gap : DS.l.w, DS.l.h, 'plab'); }, dtestb() { printBill(demoBill()); },
   tadd() { const n = $('t_n').value.trim(), i = $('t_i').value.trim().toLowerCase(), p = $('t_p').value; if (!n) return say('Type the manager\'s name.'); if (!/^[a-z0-9._-]{3,20}$/.test(i)) return say('Login ID: 3 to 20 small letters or numbers, without space.'); if (p.length < 6) return say('The password needs at least 6 letters or numbers.'); run(async () => { const uid = await DB.addLogin(i, p); await doc('staff/' + uid).set({ name: n, login: i, role: 'manager', off: false }); document.activeElement?.blur(); draw(); say('Login made. ID: ' + i); }, 'Making the login…'); },
   soff(d) { const s = STAFF.find(x => x.id == d.v); run(async () => { await doc('staff/' + s.id).update({ off: !s.off }); say(s.off ? 'Login allowed again.' : 'Login stopped.'); }); },
-  mxs() { const n = int($('mx').value); if (!(n >= 0 && n <= 50)) return say('Type a number from 0 to 50.'); run(async () => { await doc('settings/sale').set({ mx: n }); say(`Saved. The manager can give up to ${n}%.`); }, 'Saving…'); },
   gsave() { const c = {}; document.querySelectorAll('[data-gc]').forEach(e => c[e.dataset.gc] = { r: e.value, h: '' }); let ok = true; document.querySelectorAll('[data-gh]').forEach(e => { const v = e.value.trim(); if (v && !/^\d{2,8}$/.test(v)) ok = false; c[e.dataset.gh].h = v; }); if (!ok) return say('An HSN code has only numbers, 2 to 8 digits.'); run(async () => { await doc('settings/gst').set({ c }); say('GST rates saved. They work from the next bill.'); }, 'Saving…'); },
   pwc() { const a = $('pw0').value, b = $('pw1').value; if (b.length < 6) return say('The new password needs at least 6 letters or numbers.'); run(async () => { await DB.changePassword(a, b); $('pw0').value = $('pw1').value = ''; say('Password changed.'); }); },
   out() { DB.logout(); }
