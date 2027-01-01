@@ -455,4 +455,18 @@ DB.init.then(() => DB.onAuth(async u => {
   } catch (e) { console.warn(e); $('loadt').textContent = why(e); gate('load'); $('again').hidden = false; }
 })).catch(e => { console.warn(e); $('loadt').textContent = 'Could not open. Check the internet and try again.'; $('again').hidden = false; });
 $('again').onclick = () => location.reload();
+
+// ---- web only: move to a new version by itself, but never in the middle of work
+if (window.WEBVER) {
+  $('ver').textContent = 'Version ' + window.WEBVER;
+  const go = v => { try { if (sessionStorage.up == v) return; sessionStorage.up = v; } catch { return; } location.replace('./?v=' + v); };
+  const look = async () => {
+    try {
+      const r = await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }), v = r.ok ? (await r.text()).trim() : ''; if (!/^[\d.]+$/.test(v) || v == window.WEBVER) return;
+      const e = document.activeElement, work = busy || S.cart.length || S.pop || S.ed || S.labs.length || S.can || S.med || S.rb || S.ri || S.tab == 'des' || S.tab == 'team' || (e && /INPUT|TEXTAREA/.test(e.tagName) && e.value);
+      if (!work) go(v);
+    } catch { }
+  };
+  look(); setInterval(look, 120000);
+}
 }
