@@ -34,7 +34,7 @@ main{padding:18px max(16px,3vw) 60px;max-width:1320px;margin:auto;display:grid;g
 textarea{font:inherit;color:inherit;width:100%;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:8px 12px}
 .slip table{border-top:1.5px solid #000;margin-top:6px}.slip .ln+table{border-top:0;margin-top:0}input.np{width:76px;padding:8px;min-height:44px;text-align:right;font-weight:700}
 .payqr{display:grid;gap:8px;justify-items:center;text-align:center;background:#fff;color:#111;border-radius:10px;padding:14px;border:1px solid var(--line)}.payqr b{font-size:20px}
-.slip .ln{border-top:1.5px solid #000;margin:7px 0}
+.slip .ln{border-top:1.5px solid #000;margin:7px 0}.slip.sh{line-height:1.25;font-size:13px}.slip.sh .ln{margin:3px 0}.slip.sh .row{gap:6px;flex-wrap:nowrap}.slip.sh table{margin-top:3px}.slip.sh td,.slip.sh th{padding:2px 1px}.slip.sh .ln+table{margin-top:0}.slip.sh .gt{font-size:12px;border:0}.slip.sh .gt td,.slip.sh .gt th{border:0!important;padding:0 1px}.slip .tc{font-size:11.5px;line-height:1.2;white-space:pre-line;text-align:left}.slip .qt{display:grid;grid-template-columns:auto 1fr;gap:2.5mm;align-items:center}.slip .qt.one{grid-template-columns:1fr;text-align:center}
 .sz{display:inline-grid;min-width:42px;text-align:center;border:1px solid var(--line);border-radius:6px;padding:3px 5px;font-variant-numeric:tabular-nums}.sz small{color:var(--dim);font-size:13px}.sz.z{opacity:.45}.sz.m{border-color:var(--warn);color:var(--warn)}
 .bar{height:16px;background:var(--main);border-radius:3px;min-width:2px}.st{display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px}.kp b{display:block;font-size:28px;line-height:1.15}
@@ -48,8 +48,8 @@ textarea{font:inherit;color:inherit;width:100%;border-radius:8px;border:1px soli
 .day{width:100%;text-align:left;background:none;border-width:0 0 1px;border-radius:0;font-weight:400;padding:9px 0}
 .gate{min-height:100vh;display:grid;place-content:center;padding:20px;background:var(--main)}.gate form,.gate>div{background:var(--card);border-radius:14px;padding:24px;width:min(400px,calc(100vw - 32px));display:grid;gap:14px}
 header .hb{min-height:40px}
-#prn{position:absolute;left:-9999px;top:0;background:#fff;color:#000}#prn.p80{width:72mm}#prn.p58{width:48mm}
-#prn .slip{border:2px solid #000;border-radius:0;padding:2mm 1.6mm;font-size:13.2px;letter-spacing:-.01em;max-width:none!important;width:100%;margin:0;color:#000;font-weight:500}#prn .slip td,#prn .slip th{color:#000;border-bottom:1.5px solid #000}#prn .slip table tr:last-child td{border-bottom:0}#prn .slip th{font-weight:700}
+#prn{position:absolute;left:-9999px;top:0;background:#fff;color:#000}#prn.p80{width:70mm}#prn.p58{width:48mm}
+#prn .slip{border:2px solid #000;border-radius:0;padding:2mm 1.6mm;font-size:13.2px;letter-spacing:-.01em;max-width:none!important;width:100%;margin:0;color:#000;font-weight:500}#prn .slip td,#prn .slip th{color:#000;border-bottom:1.5px solid #000}#prn .slip table tr:last-child td{border-bottom:0}#prn .slip.sh{padding:1.2mm 1.6mm;font-size:12.6px}#prn .slip th{font-weight:700}
 #prn .lrow{display:flex;overflow:hidden;break-after:page}#prn .lrow:last-child{break-after:auto}#prn .lb{--u:1mm!important;border:0;border-radius:0}
 @media print{html,body{background:#fff!important;margin:0;padding:0}body>*{display:none!important}body>#prn{display:block!important;position:static}#prn.pbill{padding:2mm 0 0;margin:0 auto}#prn *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style><style id="pgs"></style></head><body>
@@ -58,5 +58,5 @@ header .hb{min-height:40px}
 <div id="login" class="gate" hidden><form id="loginf"><h2>Lords Foot Wear billing</h2><label>Login ID<input id="li" required autocapitalize="none" autocomplete="username" placeholder="Manager ID, or owner's email"></label><label>Password<input id="lp" type="password" required autocomplete="current-password"></label><button class="go">Log in</button><p class="warn" role="alert"></p><button type="button" id="fpw">Owner forgot the password</button></form></div>
 <div id="main" hidden><header><h1>Lords Foot Wear Billing</h1><div class="row"><b id="net" class="off">No internet</b><span id="ver" style="font-size:13px;opacity:.8"></span><span id="whoami"></span><button class="hb" data-a="out">Log out</button></div></header>
 <nav id="nav"></nav><main id="app"></main></div><div id="msg" role="status"></div><div id="prn"></div>
-<script>window.WEBVER='2.4'</script><script src="config.js?v=2.4"></script><script src="cats.js?v=2.4"></script><script src="backend.js?v=2.4"></script><script src="app.js?v=2.4"></script>
+<script>window.WEBVER='2.5'</script><script src="config.js?v=2.5"></script><script src="cats.js?v=2.5"></script><script src="backend.js?v=2.5"></script><script src="app.js?v=2.5"></script>
 </body></html>
