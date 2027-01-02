@@ -33,7 +33,12 @@ async function run(fn, wait) { if (busy) return; busy = true; document.body.clas
 
 // ---- items, prices, GST
 const ean = n => { const d = '2' + String(n).padStart(11, '0'); let s = 0; [...d].forEach((x, i) => s += x * (i % 2 ? 3 : 1)); return d + (10 - s % 10) % 10; };
-const SUB = {}; for (const d in CATS) for (const c in CATS[d]) CATS[d][c].forEach(s => SUB[s] ??= [d, c]);
+const SUB = {}, CATS0 = structuredClone(CATS); let XCAT = []; // XCAT = sub-categories that the owner added: {d, c, s}
+function setCats(L) {
+  XCAT = L; for (const k in SUB) delete SUB[k];
+  for (const d in CATS0) for (const c in CATS0[d]) { CATS[d][c] = [...CATS0[d][c], ...L.filter(x => x.d == d && x.c == c).map(x => x.s)]; CATS[d][c].forEach(s => SUB[s] ??= [d, c]); }
+}
+setCats([]);
 const catOf = sub => SUB[sub] || ['', ''];
 const nm = k => ((k.brand || '') + ' ' + k.a).trim();
 const sku = id => BY.get(id);
@@ -168,6 +173,7 @@ function subscribe() {
   stops.push(col('products').onSnapshot(s => { P = new Map(s.docs.map(d => [d.id, d.data()])); index(); ready.products = 1; refresh(); }, bad));
   stops.push(doc('settings/design').onSnapshot(s => { if (s.exists) { const x = s.data(); DS = { l: { ...DS.l, ...x.l }, b: { ...DS.b, ...x.b } }; } if (S.tab != 'des') refresh(); }, bad));
   stops.push(doc('settings/gst').onSnapshot(s => { GST = { ...structuredClone(GST0), ...(s.exists ? s.data().c : {}) }; refresh(); }, bad));
+  stops.push(doc('settings/cats').onSnapshot(s => { setCats(s.exists ? s.data().L || [] : []); refresh(); }, bad));
   stops.push(doc('counters/main').onSnapshot(s => { CNT = s.exists ? s.data() : {}; if ($('nx')) $('nx').textContent = nextNo(); }, bad));
   if (role == 'owner') stops.push(col('staff').onSnapshot(s => { STAFF = s.docs.map(d => ({ id: d.id, ...d.data() })); refresh(); }, bad));
   subToday();
@@ -341,6 +347,12 @@ const monthPick = m => `<label>Month<select id="mo">${months().map(x => `<option
 const gstRows = o => { const R = {}; const put = (g, s) => { for (const k in g || {}) { const x = R[k] ??= { v: 0, t: 0, q: 0 }; x.v += s * g[k].v; x.t += s * g[k].t; x.q += s * (g[k].q || 0); } }; put(o.g, 1); put(o.ret?.g, -1); return Object.entries(R).map(([k, x]) => { const [r, h] = k.split('|'); return { r, h, v: r2(x.v), t: r2(x.t), q: x.q }; }).sort((a, b) => a.r - b.r || a.h.localeCompare(b.h)); };
 
 // ---- pages
+function subBox() {
+  const n = S.ns ??= { d: 'Footwear', c: Object.keys(CATS.Footwear)[0], s: '' }, o = (L, v) => L.map(x => `<option value="${esc(x)}" ${x == v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  return `<section class="card stack2"><h3>Add sub-category</h3><div class="f"><label>Department<select id="n_d">${o(Object.keys(CATS), n.d)}</select></label><label>Category<select id="n_c">${o(Object.keys(CATS[n.d]), n.c)}</select></label><label>New sub-category<input id="n_s" maxlength="40" autocomplete="off" value="${esc(n.s)}"></label></div><p class="dim">Already in this category: ${CATS[n.d][n.c].map(esc).join(', ')}</p><div><button class="go" data-a="nsave">Save sub-category</button></div>${XCAT.length ? `<div><b>Added by you</b>${XCAT.map(x => `<div class="row sp" style="padding:6px 0;border-bottom:1px solid var(--line)"><span><b>${esc(x.s)}</b><br><span class="dim">${esc(x.d)}, ${esc(x.c)}</span></span><button data-a="ndel" data-v="${esc(x.s)}">Remove</button></div>`).join('')}</div>` : ''}</section>`;
+}
+async function saveCats(fn) { await db().tx(async t => { const x = await t.get('settings/cats'), L = fn(x?.L || []); t.set('settings/cats', { L }); }); }
+
 // ---- value of the stock, only for the owner. m = % less on MRP, s = % less on sales price (may be empty).
 let VP = { m: '35', s: '' }; try { Object.assign(VP, JSON.parse(localStorage.lordsValue || '{}')); } catch { }
 const pct = v => { const n = +String(v).trim(); return n >= 0 && n <= 100 ? n : NaN; };
@@ -535,6 +547,7 @@ sup() { return supPage(); },
 team() {
   return `<h2>Settings</h2><section class="card stack2"><h3>Manager logins</h3>${STAFF.map(s => `<div class="row sp"><span><b>${esc(s.name)}</b><br><span class="dim">Login ID: ${esc(s.login)}${s.off ? ', stopped' : ''}</span></span><button data-a="soff" data-v="${s.id}">${s.off ? 'Allow again' : 'Stop login'}</button></div>`).join('') || '<p class="dim">No manager login yet. Make one below.</p>'}
  <div class="f"><label>Manager's name<input id="t_n" maxlength="30"></label><label>Login ID<input id="t_i" autocapitalize="none" autocomplete="off" placeholder="like lords"></label><label>Password, 6 or more<input id="t_p" autocomplete="off"></label></div><div><button class="go" data-a="tadd">Make manager login</button></div></section>
+ ${subBox()}
  <section class="card stack2"><h3>GST rate and HSN code</h3><p class="dim">Ask your accountant and correct these. A change works for new bills only. "Footwear rule" is 5% while the price without GST is up to ₹2,500, and 18% above that.</p>${Object.keys(CATS).map(d => `<div><b>${esc(d)}</b>${Object.keys(CATS[d]).map(c => `<div class="row" style="padding:6px 0"><span style="flex:1 1 170px">${esc(c)}</span><select data-gc="${esc(c)}" aria-label="GST rate" style="width:150px">${[['auto', 'Footwear rule'], ['0', '0%'], ['5', '5%'], ['12', '12%'], ['18', '18%'], ['28', '28%'], ['40', '40%']].map(([v, t]) => `<option value="${v}" ${GST[c].r == v ? 'selected' : ''}>${t}</option>`).join('')}</select><input data-gh="${esc(c)}" aria-label="HSN code" inputmode="numeric" placeholder="HSN" style="width:100px" value="${esc(GST[c].h)}"></div>`).join('')}</div>`).join('')}<div><button class="go" data-a="gsave">Save GST rates</button></div></section>
  <section class="card stack2"><h3>Change my password</h3><div class="f"><label>Present password<input id="pw0" type="password" autocomplete="current-password"></label><label>New password<input id="pw1" type="password" autocomplete="new-password"></label></div><div><button data-a="pwc">Change password</button></div></section>`;
 }
@@ -625,6 +638,11 @@ const A = {
   dtest() { print(`<div class="lrow" style="height:${DS.l.h}mm;gap:${DS.l.gap}mm">${label(demoItem()).repeat(DS.l.n == '2' ? 2 : 1)}</div>`, DS.l.n == '2' ? DS.l.w * 2 + +DS.l.gap : DS.l.w, DS.l.h, 'plab'); }, dtestb() { printBill(demoBill()); },
   tadd() { const n = $('t_n').value.trim(), i = $('t_i').value.trim().toLowerCase(), p = $('t_p').value; if (!n) return say('Type the manager\'s name.'); if (!/^[a-z0-9._-]{3,20}$/.test(i)) return say('Login ID: 3 to 20 small letters or numbers, without space.'); if (p.length < 6) return say('The password needs at least 6 letters or numbers.'); run(async () => { const uid = await DB.addLogin(i, p); await doc('staff/' + uid).set({ name: n, login: i, role: 'manager', off: false }); document.activeElement?.blur(); draw(); say('Login made. ID: ' + i); }, 'Making the login…'); },
   soff(d) { const s = STAFF.find(x => x.id == d.v); run(async () => { await doc('staff/' + s.id).update({ off: !s.off }); say(s.off ? 'Login allowed again.' : 'Login stopped.'); }); },
+  nsave() {
+    const n = S.ns, s = clean(n.s), old = Object.keys(SUB).find(x => same1(x, s)); if (!s) return say('Type the new sub-category.'); if (old) return say(`"${old}" is already in ${SUB[old][1]}.`);
+    run(async () => { await saveCats(L => L.some(x => same1(x.s, s)) ? L : [...L, { d: n.d, c: n.c, s }]); n.s = ''; draw(); say(`${s} is added in ${n.c}.`); }, 'Saving…');
+  },
+  ndel(d) { const n = [...P.values()].filter(p => p.sub == d.v).length; if (n) return say(`${n} products use ${d.v}. First change them with Correct details.`); run(async () => { await saveCats(L => L.filter(x => x.s != d.v)); say('Removed.'); }, 'Saving…'); },
   gsave() { const c = {}; document.querySelectorAll('[data-gc]').forEach(e => c[e.dataset.gc] = { r: e.value, h: '' }); let ok = true; document.querySelectorAll('[data-gh]').forEach(e => { const v = e.value.trim(); if (v && !/^\d{2,8}$/.test(v)) ok = false; c[e.dataset.gh].h = v; }); if (!ok) return say('An HSN code has only numbers, 2 to 8 digits.'); run(async () => { await doc('settings/gst').set({ c }); say('GST rates saved. They work from the next bill.'); }, 'Saving…'); },
   pwc() { const a = $('pw0').value, b = $('pw1').value; if (b.length < 6) return say('The new password needs at least 6 letters or numbers.'); run(async () => { await DB.changePassword(a, b); $('pw0').value = $('pw1').value = ''; say('Password changed.'); }); },
   out() { DB.logout(); }
@@ -642,6 +660,7 @@ document.addEventListener('change', e => {
   if (t.dataset.sf == 'name') { S.sf.name = t.value; return supNote(); }
   if (i == 'mo') { S.mo = +t.value; S.dy = 0; S.dyb = S.vb = null; draw(); } else if (i == 'p_kids') { S.pf.kids = t.checked; S.pf.z = {}; draw(); } else if (i == 'p_a' || i == 'p_brand') setTimeout(fillA, 30); // after the cursor has moved to the next box
   else if (i.startsWith('d_') && t.tagName == 'SELECT') { const d = S.ed.d, k = i.slice(2); d[k] = t.value; if (k == 'dp') d.cat = Object.keys(CATS[d.dp])[0]; if (k == 'dp' || k == 'cat') d.sub = ''; draw(); $(i).focus({ preventScroll: true }); }
+  else if (i == 'n_d' || i == 'n_c') { const n = S.ns; n[i.slice(2)] = t.value; if (i == 'n_d') n.c = Object.keys(CATS[n.d])[0]; draw(); $(i).focus({ preventScroll: true }); }
   else if (i.startsWith('f_') && i != 'f_q') { const k = i.slice(2); S.f[k] = t.value; if (k == 'd') S.f.c = S.f.s = ''; if (k == 'c') S.f.s = ''; draw(); }
   else if (i.startsWith('p_') && t.tagName == 'SELECT') { const d = S.pf, k = i.slice(2), was = zs(d).join(); d[k] = t.value; if (k == 'dp') d.cat = Object.keys(CATS[d.dp])[0]; if (k == 'dp' || k == 'cat') { d.sub = ''; d.kids = d.cat == "Kids' Footwear"; } if (k == 'dp') d.grp = d.dp == 'Footwear' ? 'Gents' : 'Bags and others'; if (k == 'cat' && /Women/.test(d.cat)) d.grp = 'Ladies'; if (zs(d).join() != was) d.z = {}; draw(); $(i).focus({ preventScroll: true }); }
 });
@@ -655,6 +674,7 @@ document.addEventListener('input', e => {
   const re = () => { const p = t.selectionStart; draw(); const n = $(i); n.focus(); n.setSelectionRange(p, p); };
   if (t.dataset.sf) { S.sf[t.dataset.sf] = t.value; if (t.dataset.sf == 'name') supNote(); return; }
   if (i == 'v_m' || i == 'v_s') { VP[i.slice(2)] = t.value; try { localStorage.lordsValue = JSON.stringify(VP); } catch { } return redraw(); }
+  if (i == 'n_s') { S.ns.s = t.value; return; }
   if (i == 'sq') { S.sq = t.value; return re(); }
   if (t.dataset.ln) S.labs[t.dataset.ln][1] = int(t.value) || 0;
   else if (i == 'scan') { S.q = t.value; const v = t.value.trim(); BY.has(v) ? add(v) : hits(); } else if (i == 'rs') { S.rq = t.value; const v = t.value.trim(); BY.has(v) ? pick(v) : rhits(); }
