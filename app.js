@@ -23,8 +23,8 @@ let role = null, myName = '', P = new Map(), SKU = [], BY = new Map(), DAY = nul
 let S = {}, busy = false, dirty = false;
 const fresh = () => ({ tab: '', cart: [], cid: '', pay: '', mob: '', cname: '', q: '', show: null, rq: '', ri: null, rb: null, found: null, pop: 0, pf: null, pq: '', ed: null, labs: [], f: { b: '', d: '', c: '', s: '', size: '', q: '' }, vb: null, can: null, med: null, mo: 0, dy: 0, dyb: null });
 S = fresh();
-const TABS = { bill: 'New bill', ret: 'Return / exchange', prod: 'Products', stock: 'Stock', sales: 'Daily sales', mast: 'Master list', month: 'Monthly sales', gstr: 'GST report', moves: 'Stock changes', des: 'Label and bill design', team: 'Settings' };
-const see = () => role == 'owner' ? ['month', 'sales', 'gstr', 'ret', 'prod', 'stock', 'moves', 'mast', 'des', 'team'] : ['bill', 'ret', 'prod', 'stock', 'sales', 'mast'];
+const TABS = { bill: 'New bill', ret: 'Return / exchange', prod: 'Products', stock: 'Stock', sales: 'Daily sales', mast: 'Master list', sup: 'Suppliers', month: 'Monthly sales', gstr: 'GST report', moves: 'Stock changes', des: 'Label and bill design', team: 'Settings' };
+const see = () => role == 'owner' ? ['month', 'sales', 'gstr', 'ret', 'prod', 'stock', 'moves', 'mast', 'sup', 'des', 'team'] : ['bill', 'ret', 'prod', 'stock', 'sales', 'mast', 'sup'];
 let tm; const say = (t, ms = 5000) => { const m = $('msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(tm); tm = setTimeout(() => m.style.display = 'none', ms); };
 const why = e => { const c = e?.code || '', t = e?.message || String(e); return e?.own ? t : /invalid-credential|wrong-password|user-not-found|invalid-email/.test(c) ? 'The login ID or password is wrong.' : /too-many/.test(c) ? 'Too many tries. Wait some minutes and try again.' : /weak-password/.test(c) ? 'The password needs at least 6 letters or numbers.' : /email-already/.test(c) ? 'This login ID is already used. Choose another.' : /permission-denied/.test(c) ? 'Not allowed. If this is wrong, check that the date and time of this computer are correct.' : /unavailable|network|offline|deadline/i.test(c + t) || /No internet/.test(t) ? 'No internet. Check it and try again.' : /resource-exhausted/.test(c) ? 'The free limit of today is finished. Tell the owner.' : 'It did not work: ' + t; };
 const stop = t => { const e = Error(t); e.own = 1; throw e; };
@@ -163,7 +163,8 @@ const col = p => db().collection(p), doc = p => db().doc(p);
 const bad = e => { console.warn(e); if (role) say(why(e), 8000); };
 function subscribe() {
   stops.forEach(f => f()); stops = [];
-  ready = { products: 0, bills: 0 };
+  ready = { products: 0, bills: 0 }; supClear();
+  stops.push(col('lists').onSnapshot(s => { LDOC = s.docs.map(d => ({ id: d.id, ...d.data() })); LX = LDOC.flatMap(d => Object.entries(d.L || {}).map(([k, x]) => ({ k, brand: d.brand, ...x }))); LERR = 0; refresh(); }, e => { console.warn(e); LERR = 1; }));
   stops.push(col('products').onSnapshot(s => { P = new Map(s.docs.map(d => [d.id, d.data()])); index(); ready.products = 1; refresh(); }, bad));
   stops.push(doc('settings/design').onSnapshot(s => { if (s.exists) { const x = s.data(); DS = { l: { ...DS.l, ...x.l }, b: { ...DS.b, ...x.b } }; } if (S.tab != 'des') refresh(); }, bad));
   stops.push(doc('settings/gst').onSnapshot(s => { GST = { ...structuredClone(GST0), ...(s.exists ? s.data().c : {}) }; refresh(); }, bad));
@@ -326,6 +327,113 @@ const monthPick = m => `<label>Month<select id="mo">${months().map(x => `<option
 const gstRows = o => { const R = {}; const put = (g, s) => { for (const k in g || {}) { const x = R[k] ??= { v: 0, t: 0, q: 0 }; x.v += s * g[k].v; x.t += s * g[k].t; x.q += s * (g[k].q || 0); } }; put(o.g, 1); put(o.ret?.g, -1); return Object.entries(R).map(([k, x]) => { const [r, h] = k.split('|'); return { r, h, v: r2(x.v), t: r2(x.t), q: x.q }; }).sort((a, b) => a.r - b.r || a.h.localeCompare(b.h)); };
 
 // ---- pages
+// ---- suppliers: bills and payments only for reference. Nothing here touches products, stock, sales or GST.
+let SUP = {}, LDOC = [], LX = [], LERR = 0;
+const supClear = () => { (SUP.off || []).forEach(f => f()); SUP = { s: new Map(), b: [], p: [], got: 0, on: 0, err: 0, off: [] }; }; supClear();
+const KIND = { old: 'Old balance', bill: 'Bill', pay: 'Payment' }, clean = v => String(v || '').trim().replace(/\s+/g, ' '), same1 = (a, b) => clean(a).toLowerCase() == clean(b).toLowerCase();
+const isoDay = d => String(d).replace(/^(\d{4})(\d\d)(\d\d)$/, '$1-$2-$3'), dShow = d => isoDay(d).split('-').reverse().join('-');
+function supOpen() {
+  if (SUP.on) return; SUP.on = 1; const me = SUP, got = k => s => { me[k] = k == 's' ? new Map(s.docs.map(d => [d.id, d.data()])) : s.docs.map(d => ({ id: d.id, ...d.data() })); me['ok' + k] = 1; refresh(); }, no = e => { console.warn(e); me.err = 1; refresh(); };
+  me.off.push(col('suppliers').onSnapshot(got('s'), no), col('sbills').onSnapshot(got('b'), no)); if (role == 'owner') me.off.push(col('spays').onSnapshot(got('p'), no));
+}
+const entries = id => [...SUP.b.filter(x => x.sid == id).map(x => ({ ...x, k: 'bill', path: 'sbills/' + x.id })), ...SUP.p.filter(x => x.sid == id).map(x => ({ ...x, path: 'spays/' + x.id }))].sort((a, b) => (b.k == 'old') - (a.k == 'old') || a.day - b.day || a.t - b.t);
+const supSum = L => { const o = { old: 0, bill: 0, pay: 0 }; L.forEach(e => { if (!e.can) o[e.k] = r2(o[e.k] + e.amt); }); o.due = r2(o.old + o.bill - o.pay); return o; };
+const dueTxt = n => n < 0 ? `Advance ${rs(-n)}` : rs(n);
+const supId = name => [...SUP.s].find(([, x]) => same1(x.name, name))?.[0];
+function supNote() { const e = $('sfn'); if (!e || !S.sf) return; const n = clean(S.sf.name), id = supId(n); e.textContent = !n ? '' : !id ? 'New supplier. The name will be saved.' : role == 'owner' ? 'Still to pay: ' + dueTxt(supSum(entries(id)).due) : 'Saved supplier'; }
+function supForm() {
+  const f = S.sf, inp = (k, t, x = '') => `<label>${t}<input data-sf="${k}" id="s_${k}" value="${esc(f[k])}" ${x}></label>`, T = { bill: 'Add supplier bill', pay: 'Add payment', old: 'Add old balance' }[f.k];
+  return `<section class="card stack2"><div class="row sp"><h3>${T}</h3><button data-a="sx0">Close</button></div><div class="f">${inp('name', 'Supplier name', 'list="l_s" autocomplete="off" maxlength="60"')}${f.k == 'bill' ? inp('no', 'Bill number', 'autocomplete="off" maxlength="30"') : ''}${inp('date', f.k == 'old' ? 'Balance up to date' : f.k == 'pay' ? 'Date paid' : 'Bill date', `type="date" max="${isoDay(today())}"`)}${inp('amt', f.k == 'pay' ? 'Amount paid' : f.k == 'old' ? 'Old balance to pay' : 'Bill amount', 'inputmode="decimal" autocomplete="off"')}${f.k == 'pay' ? inp('note', 'Note (cheque or UPI number)', 'maxlength="80" autocomplete="off"') : ''}</div><datalist id="l_s">${[...SUP.s.values()].map(x => `<option value="${esc(x.name)}">`).join('')}</datalist><p class="dim" id="sfn"></p>
+ ${f.k == 'pay' ? `<b>How was it paid?</b><div class="pay" style="grid-template-columns:repeat(4,1fr)">${['Cash', 'UPI', 'Bank', 'Cheque'].map(p => `<button data-a="smode" data-v="${p}" class="${f.mode == p ? 'on' : ''}" aria-pressed="${f.mode == p}">${p}</button>`).join('')}</div>` : ''}<p class="dim">Only for your record. It does not change products, stock or sales.</p><div><button class="go" data-a="ssave">${f.k == 'pay' ? 'Save payment' : f.k == 'old' ? 'Save old balance' : 'Save bill'}</button></div></section>`;
+}
+async function saveSup(f) {
+  const name = clean(f.name), amt = money(String(f.amt).replace(/[₹,\s]/g, '')), day = +String(f.date).replace(/-/g, ''), no = clean(f.no);
+  if (!name) stop('Type the supplier name.'); if (f.k == 'bill' && !no) stop('Type the bill number.'); if (!(amt > 0)) stop('Type the amount in numbers.');
+  if (!(day > 20000101 && day <= today())) stop('Check the date. It cannot be after today.'); if (f.k == 'pay' && !f.mode) stop('Choose how it was paid: Cash, UPI, Bank or Cheque.');
+  const had = supId(name), sid = had || encodeURIComponent(name.toLowerCase()), path = (f.k == 'bill' ? 'sbills/' : 'spays/') + f.id;
+  if (f.k == 'bill' && SUP.b.some(x => x.id != f.id && x.sid == sid && !x.can && same1(x.no, no))) stop(`Bill ${no} of ${name} is already saved.`);
+  if (f.k == 'old' && SUP.p.some(x => x.id != f.id && x.sid == sid && !x.can && x.k == 'old')) stop('The old balance of this supplier is already saved. Open the supplier and cancel it first.');
+  await db().tx(async t => {
+    const s = await t.get('suppliers/' + sid); if (await t.get(path)) return; const w = { by: DB.uid(), byName: role == 'owner' ? 'Owner' : myName };
+    if (!s) t.set('suppliers/' + sid, { name, t: Date.now(), ...w });
+    t.set(path, { sid, k: f.k, amt, day, on: today(), t: Date.now(), at: tick(), ...(f.k == 'bill' ? { no } : f.k == 'pay' ? { mode: f.mode, note: clean(f.note) } : {}), ...w });
+  });
+  return `${KIND[f.k]} of ${rs(amt)} saved for ${name}.`;
+}
+const supCan = e => S.sc == e.path ? `<div class="stack2" style="padding:8px 0"><label>Why is it cancelled?<input id="sw" maxlength="80"></label><div class="row"><button class="go" data-a="syes">Yes, cancel it</button><button data-a="sno">No, keep it</button></div></div>` : '';
+const canBtn = e => e.can || S.sc == e.path || !(role == 'owner' || e.by == DB.uid() && e.on == today()) ? '' : `<button data-a="scan0" data-v="${e.path}">Cancel</button>`;
+const supRow = (e, left, right) => `<div style="padding:10px 0;border-bottom:1px solid var(--line)"><div class="row sp" style="flex-wrap:nowrap;align-items:start"><span>${left}${e.note ? `, ${esc(e.note)}` : ''}<br><span class="dim">${dShow(e.day)}, by ${esc(e.byName)}</span>${e.can ? `<br><span class="warn">Cancelled: ${esc(e.can)}</span>` : ''}</span><span class="stack2" style="gap:6px;justify-items:end;flex:none"><span class="n">${right}</span>${canBtn(e)}</span></div>${supCan(e)}</div>`;
+function supPage() {
+  supOpen(); const own = role == 'owner', q = clean(S.sq).toLowerCase();
+  if (SUP.err) return `<h2>Suppliers</h2><section class="card stack2"><p>This page is not open yet. The new rules must first be saved in Firebase.</p><div><button data-a="sretry">Try again</button></div></section>`;
+  if (!SUP.oks || !SUP.okb || (own && !SUP.okp)) return '<h2>Suppliers</h2>' + wait;
+  const head = `<div class="row sp"><h2>Suppliers</h2>${S.sf ? '' : `<span class="row"><button class="go" data-a="sadd" data-k="bill">+ Add bill</button>${own ? '<button data-a="sadd" data-k="pay">+ Add payment</button><button data-a="sadd" data-k="old">+ Old balance</button>' : ''}</span>`}</div>${S.sf ? supForm() : ''}`, find = `<label>Search<input id="sq" placeholder="${own ? 'Supplier name' : 'Supplier name or bill number'}" value="${esc(S.sq || '')}"></label>`;
+  setTimeout(supNote, 0);
+  if (!own) { const L = SUP.b.map(x => ({ ...x, path: 'sbills/' + x.id, name: SUP.s.get(x.sid)?.name || '' })).filter(x => (x.name + ' ' + x.no).toLowerCase().includes(q)).sort((a, b) => b.t - a.t); return head + `<section class="card">${find}<h3 style="padding-top:12px">Supplier bills (${L.length})</h3>${L.slice(0, 100).map(e => supRow(e, `<b>${esc(e.name)}</b>, bill ${esc(e.no)}`, e.can ? `<s>${rs(e.amt)}</s>` : `<b>${rs(e.amt)}</b>`)).join('') || '<p class="dim">No supplier bill yet.</p>'}</section>`; }
+  const all = [...SUP.s].map(([id, x]) => { const E = entries(id); return { id, name: x.name, E, o: supSum(E) }; }), t = all.reduce((a, x) => { for (const k in a) a[k] = r2(a[k] + x.o[k]); return a; }, { old: 0, bill: 0, pay: 0, due: 0 });
+  const k = (a, b) => `<div><span class="dim">${a}</span><b>${b}</b></div>`;
+  return head + `<section class="card kp">${k('Old balance', rs(t.old))}${k('Bills', rs(t.bill))}${k('Paid', rs(t.pay))}${k('Still to pay', dueTxt(t.due))}</section><section class="card">${find}${all.filter(x => x.name.toLowerCase().includes(q)).sort((a, b) => b.o.due - a.o.due || a.name.localeCompare(b.name)).map(x => `<button class="hit" data-a="sopen" data-v="${esc(x.id)}" aria-expanded="${S.so == x.id}"><span><b>${esc(x.name)}</b><br><span class="dim">${x.o.old ? `Old ${rs(x.o.old)}, ` : ''}Bills ${rs(x.o.bill)}, Paid ${rs(x.o.pay)}</span></span><b class="n" style="flex:none">${dueTxt(x.o.due)}</b></button>${S.so == x.id ? supLedger(x) : ''}`).join('') || '<p class="dim" style="padding-top:10px">No supplier yet. Add a bill or an old balance, and the name is saved by itself.</p>'}</section>${all.length ? '<div><button data-a="scsv">All suppliers for Excel</button></div>' : ''}`;
+}
+function supLedger(x) {
+  let bal = 0;
+  return `<div style="padding:4px 0 18px 12px;border-left:3px solid var(--main);margin-left:4px">${S.sn ? `<div class="row" style="padding:8px 0"><input id="sname" maxlength="60" style="flex:1 1 140px;width:auto" aria-label="Supplier name" value="${esc(x.name)}"><button class="go" data-a="srs">Save name</button></div>` : '<div class="row" style="padding:8px 0"><button data-a="sadd" data-k="bill">+ Bill</button><button data-a="sadd" data-k="pay">+ Payment</button><button data-a="sren">Correct name</button></div>'}${x.E.map(e => { if (!e.can) bal = r2(bal + (e.k == 'pay' ? -e.amt : e.amt)); return supRow(e, `<b>${e.k == 'bill' ? 'Bill ' + esc(e.no) : e.k == 'pay' ? 'Paid, ' + esc(e.mode) : 'Old balance'}</b>`, e.can ? `<s>${rs(e.amt)}</s>` : `<b>${e.k == 'pay' ? '− ' : ''}${rs(e.amt)}</b><br><span class="dim">Balance ${dueTxt(bal)}</span>`); }).join('') || '<p class="dim">Nothing yet.</p>'}</div>`;
+}
+
+// ---- brand list from Excel: articles without stock. They only fill the Add product form.
+const inList = d => { const a = d.a.trim().toLowerCase(), b = d.brand.trim().toLowerCase(); return a ? LX.filter(x => x.a.toLowerCase() == a && (!b || x.brand.toLowerCase() == b)) : []; };
+const listCols = d => [...new Set(inList(d).map(x => x.col))];
+const hints = (f, d) => { const b = d.brand.trim().toLowerCase(), near = LX.filter(x => f == 'brand' || !b || x.brand.toLowerCase() == b), M = new Map(); [...(f == 'col' ? listCols(d) : near.map(x => x[f])), ...uniq(f).map(u => u[0])].forEach(v => M.has(v.toLowerCase()) || M.set(v.toLowerCase(), v)); return [...M.values()]; };
+async function readSheet(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf[0] != 80 || buf[1] != 75) { // not a zip, so it must be CSV
+    if (/\.xls$/i.test(file.name) || buf[0] == 0xD0) stop('This is an old Excel file. In Excel choose Save As, then Excel Workbook (.xlsx).');
+    const t = new TextDecoder().decode(buf).replace(/^\uFEFF/, ''), R = [[]]; let v = '', q = 0;
+    for (let i = 0; i <= t.length; i++) { const c = t[i]; if (q) { if (c == '"') { if (t[i + 1] == '"') { v += c; i++; } else q = 0; } else if (c === undefined) q = 0; else v += c; } else if (c == '"') q = 1; else if (c == ',' || c == '\n' || c === undefined) { R.at(-1).push(v.replace(/\r$/, '')); v = ''; if (c == '\n') R.push([]); } else v += c; }
+    return [R];
+  }
+  const D = new DataView(buf.buffer), files = {}; let e = buf.length - 22; while (e >= 0 && D.getUint32(e, true) != 0x06054b50) e--; if (e < 0) stop('This file cannot be read. Save it again in Excel.');
+  for (let n = D.getUint16(e + 10, true), p = D.getUint32(e + 16, true); n--;) { const nl = D.getUint16(p + 28, true); files[new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl))] = [D.getUint16(p + 10, true), D.getUint32(p + 20, true), D.getUint32(p + 42, true)]; p += 46 + nl + D.getUint16(p + 30, true) + D.getUint16(p + 32, true); }
+  const xml = async name => { const f = files[name]; if (!f) return null; const s = f[2] + 30 + D.getUint16(f[2] + 26, true) + D.getUint16(f[2] + 28, true); let b = buf.slice(s, s + f[1]); if (f[0]) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); return new DOMParser().parseFromString(new TextDecoder().decode(b), 'text/xml'); };
+  const all = (x, t) => [...x.getElementsByTagNameNS('*', t)], txt = x => all(x, 't').filter(t => t.parentNode.localName != 'rPh').map(t => t.textContent).join(''), ss = await xml('xl/sharedStrings.xml'), STR = ss ? all(ss, 'si').map(txt) : [], out = [];
+  for (const name of Object.keys(files).filter(n => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+    out.push(all(await xml(name), 'row').map(r => { const R = []; all(r, 'c').forEach((c, i) => { const ref = (c.getAttribute('r') || '').replace(/\d/g, ''), at = ref ? [...ref].reduce((a, x) => a * 26 + x.charCodeAt(0) - 64, 0) - 1 : i, v = all(c, 'v')[0]?.textContent ?? '', t = c.getAttribute('t'); R[at] = t == 's' ? STR[+v] : t == 'inlineStr' ? txt(c) : v; }); return Object.assign(R, { no: +r.getAttribute('r') || 0 }); }));
+  }
+  return out;
+}
+const HEAD = { brand: /^brand( name)?$/, a: /^article( ?(no|number))?\.?$/, col: /^colou?r$/, sub: /^sub ?category$/, grp: /^(for|group)$/, mrp: /^mrp$/, price: /^(sales?|selling) price$|^price$/ };
+function checkList(sheets) {
+  const k0 = v => clean(v).toLowerCase(), norm = v => k0(v).replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim(); let H, R, at;
+  for (const s of sheets) { at = s.findIndex(r => r.some(c => HEAD.a.test(norm(c))) && r.some(c => HEAD.brand.test(norm(c)))); if (at >= 0) { R = s; break; } }
+  if (!R) stop('The heading row is not found. The sheet needs Brand, Article, Colour, Sub-category and For.');
+  H = Object.fromEntries(Object.entries(HEAD).map(([k, re]) => [k, [...R[at]].findIndex(c => re.test(norm(c)))]));
+  const miss = Object.entries({ col: 'Colour', sub: 'Sub-category', grp: 'For' }).filter(([k]) => H[k] < 0).map(x => x[1]); if (miss.length) stop('These columns are missing: ' + miss.join(', ') + '.');
+  const as = (f, v) => LX.find(x => x[f].toLowerCase() == v.toLowerCase())?.[f] || same(f, v); // keep the spelling that is already saved
+  const SL = new Map(Object.keys(SUB).map(x => [k0(x), x])), ok = new Map(), bad = []; let twice = 0;
+  R.slice(at + 1).forEach((row, i) => {
+    const g = k => H[k] < 0 ? '' : clean(row[H[k]]), no = row.no || at + i + 2, err = t => bad.push(`Row ${no}: ${t}`); if (![...row].some(c => clean(c))) return;
+    const brand = g('brand'), a = g('a'), c = g('col'), sub = SL.get(k0(g('sub'))), w = k0(g('grp')); if (!brand || !a || !c) return err(`${!brand ? 'Brand' : !a ? 'Article' : 'Colour'} is empty.`); if (!sub) return err(`Sub-category "${g('sub')}" is not in your category list.`);
+    const grp = catOf(sub)[0] != 'Footwear' ? 'Bags and others' : /^(gent|men|man)/.test(w) ? 'Gents' : /^(lad|wom)/.test(w) ? 'Ladies' : /^(kid|boy|girl|child)/.test(w) ? 'Kids' : ''; if (!grp) return err('"For" must be Gents, Ladies or Kids.');
+    const num = (k, f) => { const t = g(k).replace(/[₹,\s]|rs\.?/gi, ''); return t ? f(/^\d+\.\d{3,}$/.test(t) ? r2(+t) : t) : 0; }, mrp = num('mrp', money), price = num('price', int); if (isNaN(mrp) || isNaN(price)) return err('MRP or sales price is not a correct number. Sales price cannot have paise.'); if (mrp && price > mrp) return err(`Sales price ${rs(price)} is above MRP ${rs(mrp)}.`);
+    const key = encodeURIComponent(k0(a) + '|' + k0(c)), full = k0(brand) + '/' + key; if (ok.has(full)) twice++; ok.set(full, { brand: as('brand', brand), key, a, col: as('col', c), sub, grp, mrp, price });
+  });
+  return { ok: [...ok.values()], bad, twice };
+}
+async function saveList(L) {
+  const G = {}; L.forEach(x => (G[encodeURIComponent(x.brand.toLowerCase())] ??= []).push(x));
+  for (const id in G) await db().tx(async t => {
+    const x = await t.get('lists/' + id), M = x?.L || {};
+    G[id].forEach(({ brand, key, ...v }) => { const o = M[key]; M[key] = { ...v, mrp: v.mrp || o?.mrp || 0, price: v.price || o?.price || 0 }; });
+    if (JSON.stringify(M).length > 800000) stop('This brand has too many articles for one list.');
+    t.set('lists/' + id, { brand: x?.brand || G[id][0].brand, L: M, t: Date.now(), by: DB.uid() });
+  });
+}
+function listBox() {
+  const x = S.xl, has = new Set(LX.map(y => y.brand.toLowerCase() + '/' + y.k)), n = x ? x.ok.filter(y => !has.has(y.brand.toLowerCase() + '/' + y.key)).length : 0;
+  return `<section class="card stack2"><div class="row sp"><h3>Brand list from Excel (${LX.length})</h3>${x ? '' : '<button class="go" data-a="xpick">Add from Excel</button>'}</div><input type="file" id="xf" accept=".xlsx,.csv" hidden>${LERR ? '<p class="warn">Not open yet. The new rules must first be saved in Firebase.</p>' : ''}<p class="dim">These articles fill the Add product form by themselves. They do not add stock.</p>
+ ${x ? `<div class="stack2"><p><b>${esc(x.name)}</b><br>${n} new, ${x.ok.length - n} already in the list${x.twice ? `, ${x.twice} written twice` : ''}${x.bad.length ? `, <span class="warn">${x.bad.length} with a mistake</span>` : ''}</p>${x.bad.slice(0, 30).map(b => `<p class="warn">${esc(b)}</p>`).join('')}${x.bad.length ? '<p class="dim">Rows with a mistake are left out. Correct them in Excel and add the file again.</p>' : ''}<div style="max-height:260px;overflow:auto">${x.ok.slice(0, 200).map(y => `<p style="padding:6px 0;border-bottom:1px solid var(--line)"><b>${esc(y.brand)} ${esc(y.a)}</b> ${esc(y.col)}<br><span class="dim">${esc(y.sub)}, ${esc(y.grp)}${y.mrp ? ', MRP ' + rs(y.mrp) : ''}${y.price ? ', price ' + rs(y.price) : ''}</span></p>`).join('')}</div><div class="row">${x.ok.length ? `<button class="go" data-a="xyes">Save ${x.ok.length} rows</button>` : ''}<button data-a="xno">Close</button></div></div>`
+    : LDOC.filter(d => Object.keys(d.L || {}).length).sort((a, b) => a.brand.localeCompare(b.brand)).map(d => `<button class="hit" data-a="lopen" data-v="${esc(d.id)}" aria-expanded="${S.lb == d.id}"><span><b>${esc(d.brand)}</b></span><span class="dim">${Object.keys(d.L).length} rows</span></button>${S.lb == d.id ? Object.entries(d.L).sort((a, b) => a[1].a.localeCompare(b[1].a, undefined, { numeric: true })).map(([k, y]) => `<div class="row sp" style="padding:6px 0 6px 12px;border-bottom:1px solid var(--line)"><span><b>${esc(y.a)}</b> ${esc(y.col)}<br><span class="dim">${esc(y.sub)}, ${esc(y.grp)}${y.mrp ? ', MRP ' + rs(y.mrp) : ''}</span></span><button data-a="ldel" data-b="${esc(d.id)}" data-v="${esc(k)}">Remove</button></div>`).join('') : ''}`).join('')}</section>`;
+}
+
 const V = {
 bill() {
   const L = cartLines(), T = sum(L);
@@ -358,7 +466,7 @@ prod() {
   const d = S.pf ??= newP(), D = CATS, o = (L, v) => L.map(x => `<option value="${esc(x)}" ${x == v ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const re = word(S.pq || ''), all = [...P].filter(([, p]) => !p.nw && re.test(nm(p) + ' ' + p.col + ' ' + p.sub)).sort((a, b) => b[1].t - a[1].t), G = all.slice(0, 60).map(([pid]) => SKU.filter(k => k.pid == pid)).filter(K => K.length);
  const form=`<section class="card stack2"><div class="row sp"><h2>Add product</h2><button data-a="pclose">Close</button></div>
- <h3>Which product</h3><div class="f"><label>Brand<input id="p_brand" list="l_b" autocomplete="off" value="${esc(d.brand)}"></label><label>Article number<input id="p_a" list="l_a" autocomplete="off" value="${esc(d.a)}"></label><label>Colour<input id="p_col" list="l_c" autocomplete="off" value="${esc(d.col)}"></label><label>Group<select id="p_grp" ${d.kids?'disabled':''}>${o(Object.keys(SZ),d.grp)}</select></label></div>${[['b','brand'],['a','a'],['c','col']].map(([i,f])=>`<datalist id="l_${i}">${uniq(f).map(u=>`<option value="${esc(u[0])}">`).join('')}</datalist>`).join('')}<p class="dim">Type a new brand, article or colour once. It is saved in the master list and comes by itself next time.</p>
+ <h3>Which product</h3><div class="f"><label>Brand<input id="p_brand" list="l_b" autocomplete="off" value="${esc(d.brand)}"></label><label>Article number<input id="p_a" list="l_a" autocomplete="off" value="${esc(d.a)}"></label><label>Colour<input id="p_col" list="l_c" autocomplete="off" value="${esc(d.col)}"></label><label>Group<select id="p_grp" ${d.kids?'disabled':''}>${o(Object.keys(SZ),d.grp)}</select></label></div>${[['b','brand'],['a','a'],['c','col']].map(([i,f])=>`<datalist id="l_${i}">${hints(f,d).map(u=>`<option value="${esc(u)}">`).join('')}</datalist>`).join('')}${listCols(d).length?`<div class="row"><span class="dim">Colours in the brand list:</span>${listCols(d).map(c=>`<button data-a="pcol" data-v="${esc(c)}" aria-pressed="${c.toLowerCase()==d.col.trim().toLowerCase()}">${esc(c)}</button>`).join('')}</div>`:''}<p class="dim">Type a new brand, article or colour once. It is saved in the master list and comes by itself next time.</p>
  <div class="f"><label>Department<select id="p_dp">${o(Object.keys(D),d.dp)}</select></label><label>Category<select id="p_cat">${o(Object.keys(D[d.dp]),d.cat)}</select></label><label>Sub-category<select id="p_sub">${o(D[d.dp][d.cat],d.sub)}</select></label></div>
  <h3>Price</h3><div class="f"><label>MRP<input id="p_mrp" inputmode="decimal" value="${esc(d.mrp)}"></label><label>Sales price (after discount)<input id="p_price" inputmode="numeric" value="${esc(d.price)}"></label></div>
  <div class="row sp"><h3>Pairs in each size</h3><label class="row" style="display:flex;border:1px solid var(--line);border-radius:8px;padding:0 14px;cursor:pointer"><input type="checkbox" id="p_kids" style="width:22px;min-height:44px;accent-color:var(--main)" ${d.kids?'checked':''}><b>Kids size</b></label></div><div class="row">${zs(d).map(z=>`<label class="zb">${z}<input id="z_${z}" inputmode="numeric" value="${esc(d.z[z]||'')}"></label>`).join('')}</div>
@@ -390,11 +498,12 @@ moves() {
   const N = { new: 'New product', add: 'Stock added', price: 'Price changed', fix: 'Count corrected' };
   return `<div class="row sp"><h2>Stock changes</h2><button data-a="mvr">Refresh</button></div><section class="card">${MOVES.w ? wait : MOVES.map(x => `<p style="padding:10px 0;border-bottom:1px solid var(--line)"><b class="${x.k == 'fix' ? 'warn' : ''}">${N[x.k] || ''}</b><br>${esc(x.text)}<br><span class="dim">${esc(x.at)}, ${esc(x.byName)}</span></p>`).join('') || '<p class="dim">Nothing yet.</p>'}</section>`;
 },
-mast(){return`<h2>Master list</h2><p class="dim">Filled by itself when a new product is saved.${role=='owner'?'':' If a name is spelt wrong, tap Edit. It changes in all products.'}</p>${[['brand','Brands'],['a','Article numbers'],['col','Colours']].map(([f,t])=>{const L=uniq(f);return`<section class="card"><h3>${t} (${L.length})</h3>${L.map(([v,n])=>S.med&&S.med.f==f&&S.med.v==v?`<div class="row" style="padding:8px 0"><input id="mv" style="flex:1 1 140px;width:auto" value="${esc(v)}" aria-label="New name"><button class="go" data-a="msv">Save</button><button data-a="mno">Close</button></div>`:`<div class="row sp" style="padding:6px 0;border-bottom:1px solid var(--line)"><span><b>${esc(v)}</b> <span class="dim">${n} product${n==1?'':'s'}</span></span>${role=='owner'?'':`<button data-a="med" data-f="${f}" data-v="${esc(v)}">Edit</button>`}</div>`).join('')}</section>`}).join('')}`},
+mast(){return`<h2>Master list</h2>${listBox()}<p class="dim">Filled by itself when a new product is saved.${role=='owner'?'':' If a name is spelt wrong, tap Edit. It changes in all products.'}</p>${[['brand','Brands'],['a','Article numbers'],['col','Colours']].map(([f,t])=>{const L=uniq(f);return`<section class="card"><h3>${t} (${L.length})</h3>${L.map(([v,n])=>S.med&&S.med.f==f&&S.med.v==v?`<div class="row" style="padding:8px 0"><input id="mv" style="flex:1 1 140px;width:auto" value="${esc(v)}" aria-label="New name"><button class="go" data-a="msv">Save</button><button data-a="mno">Close</button></div>`:`<div class="row sp" style="padding:6px 0;border-bottom:1px solid var(--line)"><span><b>${esc(v)}</b> <span class="dim">${n} product${n==1?'':'s'}</span></span>${role=='owner'?'':`<button data-a="med" data-f="${f}" data-v="${esc(v)}">Edit</button>`}</div>`).join('')}</section>`}).join('')}`},
 des(){const l=DS.l,b=DS.b,ck=(g,k,t)=>`<label class="ck"><input type="checkbox" data-g="${g}" data-k="${k}" ${DS[g][k]?'checked':''}>${t}</label>`,se=(g,k,t,O)=>`<label>${t}<select data-g="${g}" data-k="${k}">${O.map(([v,x])=>`<option value="${v}" ${DS[g][k]==v?'selected':''}>${x}</option>`).join('')}</select></label>`,tx=(g,k,t,n)=>`<label>${t}<input data-g="${g}" data-k="${k}" ${n?'inputmode="numeric"':''} value="${esc(DS[g][k])}"></label>`,SM=[['S','Small'],['M','Medium'],['L','Big']],ta=(k,t)=>`<label>${t}<textarea data-g="b" data-k="${k}" rows="2">${esc(b[k])}</textarea></label>`;
  return`<div class="row sp"><h2>Barcode label</h2></div><div class="two"><section class="card stack2">${se('l','d','Design',[['4','4. Your design: price, MRP cut, Save box'],['1','1. Barcode in the middle'],['2','2. Big size box on the left'],['3','3. Barcode on top']])}<div class="f">${tx('l','w','Width in mm',1)}${tx('l','h','Height in mm',1)}</div><div class="row">${['50x25','50x38','38x25','75x50'].map(x=>`<button data-a="dsz" data-v="${x}">${x}</button>`).join('')}</div><div class="f">${se('l','n','Labels in one row of the roll',[['1','One'],['2','Two side by side']])}${tx('l','gap','Gap between two labels, mm',1)}</div><div class="f">${tx('l','shop','Shop name on label')}<label>Move the print sideways<select data-g="l" data-k="mx">${[[-2,'2 mm left'],[-1.5,'1.5 mm left'],[-1,'1 mm left'],[-.5,'0.5 mm left'],[0,'No move'],[.5,'0.5 mm right'],[1,'1 mm right'],[2,'2 mm right'],[3,'3 mm right']].map(([v,x])=>`<option value="${v}" ${+l.mx==v?'selected':''}>${x}</option>`).join('')}</select></label><label>Move the print up or down<select data-g="l" data-k="my">${[[-1,'1 mm up'],[-.5,'0.5 mm up'],[0,'No move'],[.5,'0.5 mm down'],[1,'1 mm down'],[1.5,'1.5 mm down'],[2,'2 mm down'],[2.5,'2.5 mm down'],[3,'3 mm down'],[3.5,'3.5 mm down']].map(([v,x])=>`<option value="${v}" ${+l.my==v?'selected':''}>${x}</option>`).join('')}</select></label></div><div class="f">${se('l','fs','Size number',SM)}${se('l','fp','Price',SM)}</div><div class="f" style="gap:0 10px">${ck('l','s_shop','Shop name')}${ck('l','s_brand','Brand')}${ck('l','s_art','Article number')}${ck('l','s_col','Colour')}${ck('l','s_cat','Sub-category')}${ck('l','s_num','Barcode number')}${ck('l','s_mrp','MRP')}${ck('l','s_save','You save')}${ck('l','s_tax','Incl. of all taxes')}</div></section><aside class="card stack2"><h3>Your label</h3><div id="pl"></div><p id="plw" class="warn"></p><p class="dim">Size, price and barcode always print. Design 4 always shows MRP cut, Save box and taxes line. Shown bigger than real.</p></aside></div>
  <h2>Customer bill</h2><div class="two"><section class="card stack2">${se('b','w','Bill paper',[['80','80 mm (3 inch)'],['58','58 mm (2 inch)']])}${se('b','len','Bill style',[['s','Short, saves paper'],['n','Long']])}${se('b','pg','Bill page length',[['1','Paper set in the printer'],['2','Same as the bill']])}${tx('b','name','Shop name')}${se('b','fn','Shop name letters',SM)}${tx('b','tag','Line below the shop name')}${ta('addr','Address')}<div class="f">${tx('b','gst','GST number')}${tx('b','tel','Shop phone')}</div>${ta('top','Line below the address (optional)')}${tx('b','upi','Shop UPI ID for the payment QR')}<p class="dim">Type it exactly, like lords@bank. Then scan the QR of a test bill and check that your shop name comes.</p>${ta('terms','Terms and conditions')}${ta('foot','Message at the bottom')}<div class="f" style="gap:0 10px">${ck('b','s_cust','Customer name, mobile')}${ck('b','s_mrp','MRP of each item')}${ck('b','s_qr','Payment QR on Cash and UPI bills')}${ck('b','s_tm','Total MRP')}${ck('b','s_save','You saved')}${ck('b','s_cnt','Total items')}${ck('b','s_pay','Paid by')}${ck('b','s_hsn','HSN code')}${ck('b','s_gst','GST table')}</div></section><aside class="card stack2"><h3>Your bill</h3><div id="pb"></div></aside></div>
  <div class="row"><button class="go" data-a="dsave">Save the designs</button><button data-a="dtest">Print a test label</button><button data-a="dtestb">Print a test bill</button></div>`; },
+sup() { return supPage(); },
 team() {
   return `<h2>Settings</h2><section class="card stack2"><h3>Manager logins</h3>${STAFF.map(s => `<div class="row sp"><span><b>${esc(s.name)}</b><br><span class="dim">Login ID: ${esc(s.login)}${s.off ? ', stopped' : ''}</span></span><button data-a="soff" data-v="${s.id}">${s.off ? 'Allow again' : 'Stop login'}</button></div>`).join('') || '<p class="dim">No manager login yet. Make one below.</p>'}
  <div class="f"><label>Manager's name<input id="t_n" maxlength="30"></label><label>Login ID<input id="t_i" autocapitalize="none" autocomplete="off" placeholder="like lords"></label><label>Password, 6 or more<input id="t_p" autocomplete="off"></label></div><div><button class="go" data-a="tadd">Make manager login</button></div></section>
@@ -411,6 +520,14 @@ function draw() {
   $('nav').innerHTML = see().map(t => `<button data-a="tab" data-v="${t}" class="${t == S.tab ? 'on' : ''}">${TABS[t]}</button>`).join('');
   $('app').innerHTML = V[S.tab](); if (S.tab == 'des') pv(); if (S.tab == 'bill' && !S.show) hits(); if (S.tab == 'ret') rhits();
 }
+// An article that is only in the brand list from Excel
+function fillList(d) {
+  const L = inList(d), B = [...new Set(L.map(x => x.brand))]; if (!L.length) return;
+  if (B.length > 1) return say('This article is in ' + B.join(' and ') + '. Choose the brand.');
+  const x = L.find(x => x.col.toLowerCase() == d.col.trim().toLowerCase()) || L[0], [dp, c] = catOf(x.sub);
+  Object.assign(d, { brand: x.brand, a: x.a, dp, cat: c, sub: x.sub, mrp: x.mrp || '', price: x.price || '', kids: x.grp == 'Kids', grp: SZ[x.grp] ? x.grp : dp == 'Footwear' ? 'Gents' : 'Bags and others', col: L.length == 1 ? x.col : d.col });
+  redraw(); say(x.mrp ? 'Filled from the brand list. Check the MRP with the box.' : 'Filled from the brand list. Type the MRP and price from the box.');
+}
 const hitRow = (a, k, t) => `<button class="hit" data-a="${a}" data-v="${k.id}"><span>${esc(nm(k))} ${esc(k.col)}, size ${esc(k.size)}</span><span>${rs(k.price)}${t}</span></button>`;
 function hits() { const h = $('hits'); if (!h) return; const L = found(S.q); h.innerHTML = S.q.trim().length < 2 ? '' : L.slice(0, 12).map(k => hitRow('add', k, `, stock ${k.q}`)).join('') || '<p class="warn">Not found. Check the label.</p>'; }
 function rhits() { const h = $('rhits'); if (!h) return; const L = found(S.rq); h.innerHTML = S.rq.trim().length < 2 ? '' : L.slice(0, 12).map(k => hitRow('rpick', k, '')).join('') || '<p class="warn">Not found. Check the label.</p>'; }
@@ -424,9 +541,9 @@ function add(id0) {
 }
 async function pick(id) { S.ri = id; S.rb = null; S.rq = ''; S.found = null; draw(); try { const L = await col('bills').where('codes', 'array-contains', id).limit(10).get(); if (S.ri != id) return; S.found = L.filter(b => !b.can && [...b.L, ...(b.X || [])].some(l => l.b == id && l.q > (l.back || 0))); draw(); } catch (e) { S.found = []; draw(); bad(e); } }
 function redraw() { const e = document.activeElement, i = e?.id, a = e?.selectionStart; draw(); const n = i && $(i); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(a, a); } catch { } } }
-function fillA() { const d = S.pf; if (!S.pop || S.tab != 'prod' || !d.a.trim()) return; const p = [...P.values()].filter(x => !x.nw).sort((a, b) => b.t - a.t).find(x => x.a.toLowerCase() == d.a.trim().toLowerCase() && (!d.brand.trim() || (x.brand || '').toLowerCase() == d.brand.trim().toLowerCase())); if (!p || d.mrp || d.price) return; const [dp, c] = catOf(p.sub); Object.assign(d, { brand: p.brand || '', a: p.a, dp, cat: c, sub: p.sub, mrp: p.mrp, price: p.price, kids: p.grp == 'Kids', grp: SZ[p.grp] ? p.grp : dp == 'Footwear' ? 'Gents' : 'Bags and others' }); redraw(); say('Article found. Category and price filled. Change them if needed.'); }
+function fillA() { const d = S.pf; if (!S.pop || S.tab != 'prod' || !d.a.trim()) return; const p = [...P.values()].filter(x => !x.nw).sort((a, b) => b.t - a.t).find(x => x.a.toLowerCase() == d.a.trim().toLowerCase() && (!d.brand.trim() || (x.brand || '').toLowerCase() == d.brand.trim().toLowerCase())); if (d.mrp || d.price) return; if (!p) return fillList(d); const [dp, c] = catOf(p.sub); Object.assign(d, { brand: p.brand || '', a: p.a, dp, cat: c, sub: p.sub, mrp: p.mrp, price: p.price, kids: p.grp == 'Kids', grp: SZ[p.grp] ? p.grp : dp == 'Footwear' ? 'Gents' : 'Bags and others' }); redraw(); say('Article found. Category and price filled. Change them if needed.'); }
 const bills = () => [...BILLS, ...(S.dyb?.b || []), ...(S.show ? [S.show] : [])];
-const reset = () => { S.show = S.ed = S.vb = S.can = S.med = S.rb = S.ri = S.dyb = null; S.dy = 0; S.pop = 0; S.labs = []; };
+const reset = () => { S.show = S.ed = S.vb = S.can = S.med = S.rb = S.ri = S.dyb = null; S.sf = S.so = S.sc = S.xl = S.lb = null; S.dy = 0; S.pop = 0; S.labs = []; };
 
 const A = {
   tab(d) { reset(); S.tab = d.v; draw(); scrollTo(0, 0); if (d.v == 'bill') $('scan')?.focus({ preventScroll: true }); },
@@ -454,6 +571,19 @@ const A = {
   msv() { const { f, v } = S.med, n = $('mv').value.trim().replace(/\s+/g, ' '); if (!n) return say('Type the name.'); if (n.toLowerCase() != v.toLowerCase() && uniq(f).some(u => u[0].toLowerCase() == n.toLowerCase())) return say('This name is already in the list.'); run(async () => { await db().batch([...P].filter(([, p]) => p[f] == v).map(([id]) => ['products/' + id, { [f]: n }])); if (f == 'brand' && S.f.b == v) S.f.b = n; S.med = null; draw(); say('Changed in all products.'); }, 'Changing…'); },
   day(d) { const x = +d.v; S.vb = null; if (S.dy == x) { S.dy = 0; return draw(); } S.dy = x; S.dyb = null; draw(); Promise.all(['bills', 'returns'].map(c => col(c).where('day', '==', x).get())).then(([b, r]) => { if (S.dy != x) return; S.dyb = { b: b.sort((p, q) => q.n - p.n), r: r.sort((p, q) => q.t - p.t) }; draw(); }).catch(bad); },
   mvr() { MOVES = null; draw(); },
+  pcol(d) { S.pf.col = d.v; draw(); },
+  sadd(d) { S.sf = { k: d.k, id: db().newId(), name: S.so && role == 'owner' ? SUP.s.get(S.so)?.name || '' : '', no: '', amt: '', date: isoDay(today()), mode: '', note: '' }; S.sc = null; draw(); scrollTo(0, 0); $('s_name')?.focus({ preventScroll: true }); },
+  sx0() { S.sf = null; draw(); }, smode(d) { S.sf.mode = d.v; draw(); }, sretry() { supClear(); draw(); },
+  ssave() { run(async () => { const f = S.sf, m = await saveSup(f); S.sf = null; draw(); say(m); }, 'Saving…'); },
+  sopen(d) { S.so = S.so == d.v ? null : d.v; S.sc = S.sn = null; draw(); },
+  scan0(d) { S.sc = d.v; draw(); $('sw')?.focus(); }, sno() { S.sc = null; draw(); },
+  syes() { const w = $('sw').value.trim(); if (!w) return say('Type the reason.'); run(async () => { await doc(S.sc).update({ can: w, canAt: tick(), canBy: role == 'owner' ? 'Owner' : myName }); S.sc = null; draw(); say('Cancelled. It stays in the list with a line through it.'); }, 'Saving…'); },
+  sren() { S.sn = 1; draw(); $('sname').focus(); },
+  srs() { const n = clean($('sname').value), id = S.so; if (!n) return say('Type the name.'); if ([...SUP.s].some(([k, x]) => k != id && same1(x.name, n))) return say('Another supplier already has this name.'); run(async () => { await doc('suppliers/' + id).update({ name: n }); S.sn = null; draw(); say('Name saved.'); }, 'Saving…'); },
+  scsv() { save(`Lords suppliers ${today()}.csv`, csv([['Supplier', 'Date', 'Type', 'Bill no', 'Paid by', 'Note', 'Bill amount', 'Paid amount', 'Status'], ...[...SUP.s].sort((a, b) => a[1].name.localeCompare(b[1].name)).flatMap(([id, x]) => entries(id).map(e => [x.name, dShow(e.day), KIND[e.k], e.no || '', e.mode || '', e.note || '', e.k == 'pay' ? '' : e.amt, e.k == 'pay' ? e.amt : '', e.can ? 'Cancelled: ' + e.can : '']))])); },
+  xpick() { $('xf').click(); }, xno() { S.xl = null; draw(); }, lopen(d) { S.lb = S.lb == d.v ? null : d.v; draw(); },
+  xyes() { run(async () => { const L = S.xl.ok; await saveList(L); S.xl = null; draw(); say(L.length + ' rows are saved in the brand list.'); }, 'Saving…'); },
+  ldel(d) { run(async () => { await db().tx(async t => { const x = await t.get('lists/' + d.b); if (!x) return; const { id, ...rest } = x; delete rest.L[d.v]; t.set('lists/' + d.b, rest); }); say('Removed from the brand list. Saved products are not changed.'); }, 'Saving…'); },
   gx() { const m = S.mo || months()[0], { L } = monthDays(m), t = addDays(L), R = gstRows(t), X = [...L].reverse(); save(`Lords GST ${m}.csv`, csv([[DS.b.name, DS.b.gst, mName(m)], [], ['GST and HSN wise, after returns'], ['GST %', 'HSN', 'Pieces', 'Taxable value', 'CGST', 'SGST', 'Total'], ...R.map(x => [x.r, x.h, x.q, x.v, r2(x.t / 2), r2(x.t / 2), r2(x.v + x.t)]), [], ['Day by day'], ['Date', 'First bill', 'Last bill', 'Bills', 'Cancelled', 'Cash', 'UPI', 'Card', 'Returns', 'Given back', 'Net sale'], ...X.map(d => [String(d.day).replace(/(....)(..)(..)/, '$3/$2/$1'), d.first, d.last, d.n || 0, d.can || 0, d.Cash || 0, d.UPI || 0, d.Card || 0, d.ret?.n || 0, d.ret?.m || 0, tot(d)])])); },
   bx() { const m = S.mo || months()[0]; run(async () => { const B = (await col('bills').where('m', '==', m).get()).sort((a, b) => a.n - b.n), R = (await col('returns').where('m', '==', m).get()).sort((a, b) => a.t - b.t), row = (no, at, by, st, c, l) => { const a = l.price * l.q, v = r2(a * 100 / (100 + l.r)); return [no, at, by, st, c.cn || '', c.mob || '', l.b, l.brand, l.a, l.col, l.size, l.sub, l.h, l.q, l.mrp, l.price, a, l.r, v, r2(a - v), l.lp || l.price]; }; save(`Lords bills ${m}.csv`, csv([['Bill no', 'Date', 'Paid by', 'Status', 'Customer', 'Mobile', 'Barcode', 'Brand', 'Article', 'Colour', 'Size', 'Sub-category', 'HSN', 'Qty', 'MRP', 'Rate', 'Amount', 'GST %', 'Taxable value', 'GST', 'Price before bargain'], ...B.flatMap(b => b.L.map(l => row(b.no, b.at, b.pay, b.can ? 'Cancelled: ' + b.can : 'Sale', b, l))), ...R.map(r => row(r.no, r.at, r.k == 'ret' ? 'Cash' : '', (r.k == 'ret' ? 'Return' : r.text) + (r.nb ? ', without bill' : ', bill ' + r.bill), {}, r.one))])); say(B.length + ' bills are in the file.'); }, 'Making the file…'); },
   sx() { save(`Lords stock ${today()}.csv`, csv([['Barcode', 'Brand', 'Article', 'Colour', 'Size', 'Category', 'Sub-category', 'MRP', 'Sales price', 'Stock'], ...SKU.filter(k => !k.nw).map(k => [k.id, k.brand, k.a, k.col, k.size, catOf(k.sub)[1], k.sub, k.mrp, k.price, k.q])])); },
@@ -474,6 +604,8 @@ document.addEventListener('focusout', () => setTimeout(() => { if (dirty) refres
 const setd = t => { const { g, k } = t.dataset; let v = t.type == 'checkbox' ? +t.checked : t.value; if (g == 'l' && 'whgap'.includes(k) && k != 'p') { v = +v; if (k == 'gap' ? !(v >= 0 && v <= 20) : !(v >= (k == 'w' ? 30 : 15) && v <= 110)) return; } DS[g][k] = v; pv(); };
 document.addEventListener('change', e => {
   const t = e.target, i = t.id; if (t.dataset.g) return setd(t);
+  if (i == 'xf') { const f = t.files[0]; t.value = ''; if (f) run(async () => { S.xl = { name: f.name, ...checkList(await readSheet(f)) }; draw(); }, 'Reading the file…'); return; }
+  if (t.dataset.sf == 'name') { S.sf.name = t.value; return supNote(); }
   if (i == 'mo') { S.mo = +t.value; S.dy = 0; S.dyb = S.vb = null; draw(); } else if (i == 'p_kids') { S.pf.kids = t.checked; S.pf.z = {}; draw(); } else if (i == 'p_a' || i == 'p_brand') setTimeout(fillA, 30); // after the cursor has moved to the next box
   else if (i.startsWith('f_') && i != 'f_q') { const k = i.slice(2); S.f[k] = t.value; if (k == 'd') S.f.c = S.f.s = ''; if (k == 'c') S.f.s = ''; draw(); }
   else if (i.startsWith('p_') && t.tagName == 'SELECT') { const d = S.pf, k = i.slice(2), was = zs(d).join(); d[k] = t.value; if (k == 'dp') d.cat = Object.keys(CATS[d.dp])[0]; if (k == 'dp' || k == 'cat') { d.sub = CATS[d.dp][d.cat][0]; d.kids = d.cat == "Kids' Footwear"; } if (k == 'dp') d.grp = d.dp == 'Footwear' ? 'Gents' : 'Bags and others'; if (k == 'cat' && /Women/.test(d.cat)) d.grp = 'Ladies'; if (zs(d).join() != was) d.z = {}; draw(); $(i).focus({ preventScroll: true }); }
@@ -486,6 +618,8 @@ document.addEventListener('input', e => {
     c.np = t.value.replace(/\D/g, ''); return redraw();
   }
   const re = () => { const p = t.selectionStart; draw(); const n = $(i); n.focus(); n.setSelectionRange(p, p); };
+  if (t.dataset.sf) { S.sf[t.dataset.sf] = t.value; if (t.dataset.sf == 'name') supNote(); return; }
+  if (i == 'sq') { S.sq = t.value; return re(); }
   if (t.dataset.ln) S.labs[t.dataset.ln][1] = int(t.value) || 0;
   else if (i == 'scan') { S.q = t.value; const v = t.value.trim(); BY.has(v) ? add(v) : hits(); } else if (i == 'rs') { S.rq = t.value; const v = t.value.trim(); BY.has(v) ? pick(v) : rhits(); }
   else if (i == 'got') { const c = t.value - sum(cartLines()).t; $('chg').textContent = !t.value ? 'Change to give: ₹0' : c < 0 ? 'Still to take: ' + rs(-c) : 'Change to give: ' + rs(c); }
@@ -507,7 +641,7 @@ form('setupf', async () => { if ($('su2').value != $('su1').value) stop('The two
 form('loginf', async () => { await DB.login($('li').value, $('lp').value); $('lp').value = ''; });
 $('fpw').onclick = () => { const e = $('li').value.trim(); if (!e.includes('@')) return say('Owner: type your email first. Manager: ask the owner for a new login.'); DB.reset(e).then(() => say('If this email is the owner\'s, a link to change the password is sent to it.', 9000), x => say(why(x))); };
 DB.init.then(() => DB.onAuth(async u => {
-  stops.forEach(f => f()); dayStops.forEach(f => f()); stops = []; dayStops = []; role = null; HIST = {}; MOVES = null;
+  stops.forEach(f => f()); dayStops.forEach(f => f()); stops = []; dayStops = []; role = null; HIST = {}; MOVES = null; supClear(); LX = []; LDOC = [];
   try {
     const o = await DB.owner();
     if (!u) return gate(o ? 'login' : 'setup');
